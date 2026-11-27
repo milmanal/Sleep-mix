@@ -122,8 +122,9 @@ function noiseLayer(id, name, type, level, vol) {
 
 // ---------- Sound meditation (sound-bath instruments) ----------
 // Everything is tuned to one root so bowls, gong, chimes and drone blend.
-const ROOT = 136.1; // "Om" pitch, common in sound meditation
-const SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]; // major pentatonic
+// Tuned to A (just intonation), matching the reference sound meditation: A1 = 55 Hz drone.
+const ROOT = 110;
+const SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]; // A major pentatonic: A B C# E F#
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const note = (octave = 1) => ROOT * pick(SCALE) * octave;
 
@@ -245,17 +246,37 @@ const MEDITATION = [
     },
   },
   {
-    id: 'drone', name: 'Om drone', level: 0.7, vol: 35, group: 'meditation', reverb: 0.4,
-    param: { label: 'Tone', def: 30, fmt: v => (v < 34 ? 'Dark' : v < 67 ? 'Warm' : 'Open') },
+    // Modelled on a measured reference: a mono 55 Hz sub carrying ~75% of the energy, plus a static
+    // A-major pad (E2 A2 C#3 E3 A3 E4, just intonation). Each pad note is 3 slightly detuned voices
+    // spread L/C/R, giving a slow shimmer; upper notes fade in and out every 5-15 s, ~7 dB of swell.
+    id: 'drone', name: 'Deep drone', level: 0.6, vol: 60, group: 'meditation', reverb: 0.25,
+    param: { label: 'Bass', def: 70, fmt: v => (v < 34 ? 'Light' : v < 67 ? 'Full' : 'Deep') },
     create(k, out, p) {
-      const lp = k.filter('lowpass', 500, 1.2), g = k.gain(0.5);
-      k.chain(lp, g, out);
-      for (const [f, w] of [[ROOT / 2, 0.35], [ROOT / 2 + 0.3, 0.3], [ROOT * 3 / 4, 0.18], [ROOT, 0.12]]) {
-        const o = k.osc('sawtooth', f), og = k.gain(w); k.chain(o, og, lp);
-      }
-      k.lfo(0.07, 120, lp.frequency);   // slow "breathing" of the timbre
-      k.lfo(0.05, 0.15, g.gain);
-      const set = v => smooth(lp.frequency, 250 + v * 1200, k);
+      const sub = k.gain(0.4);
+      k.chain(k.osc('sine', 55), sub, out);
+      k.lfo(0.09, 0.05, sub.gain);
+      const lp = k.filter('lowpass', 700, 0.5), pad = k.gain(0.8);
+      k.chain(pad, lp, out);
+      const NOTES = [[82.5, 0.3, true], [110, 0.36, true], [137.5, 0.22], [165, 0.22], [220, 0.25], [330, 0.12]];
+      const notes = NOTES.map(([f, level, always]) => {
+        const g = k.gain(always ? level : 0); g.connect(pad);
+        const spread = rand(0.15, 0.9);
+        [[-spread, -0.75, 0.5], [0, 0, 0.35], [spread * rand(0.4, 1), 0.75, 0.5]].forEach(([d, pan, w], i) => {
+          const o = k.osc(i === 1 ? 'triangle' : 'sine', f + d), og = k.gain(w), pn = k.pan(pan);
+          k.chain(o, og, pn, g);
+        });
+        return { g, level, always };
+      });
+      // Whole-pad breathing (~7 dB) plus notes fading in and out independently.
+      k.every(t => { pad.gain.setTargetAtTime(rand(0.4, 1), t, rand(2.5, 4)); return t + rand(6, 13); }, 4);
+      k.every(t => {
+        for (const n of notes) {
+          const target = n.always ? n.level * rand(0.6, 1.15) : Math.random() < 0.7 ? n.level * rand(0.6, 1.2) : 0;
+          n.g.gain.setTargetAtTime(target, t, rand(2.5, 5));
+        }
+        return t + rand(7, 14);
+      }, 4);
+      const set = v => smooth(sub.gain, 0.1 + 0.4 * v, k);
       set(p); return { set };
     },
   },

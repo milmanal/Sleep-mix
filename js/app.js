@@ -190,7 +190,8 @@ function stopAmbience() { ambPlaying = false; engine.stopAll(); renderPlayState(
 
 // ---------------- Presets ----------------
 const PRESETS = [
-  { name: 'Sound bath', layers: { bowls: [60, 40], crystal: [45, 35], gong: [40, 30], chimes: [25, 30], drone: [30, 30] } },
+  { name: 'Deep meditation', layers: { drone: [65, 70] } },
+  { name: 'Sound bath', layers: { drone: [45, 60], bowls: [50, 35], crystal: [35, 35], gong: [35, 30], chimes: [20, 30] } },
   { name: 'Bowls & ocean', layers: { bowls: [55, 35], crystal: [35, 30], ocean: [45, 60] } },
   { name: 'Rainy night', layers: { rain: [70, 55], thunder: [40, 35], brown: [30, 35] } },
   { name: 'Ocean drift', layers: { ocean: [75, 55], wind: [25, 30] } },
