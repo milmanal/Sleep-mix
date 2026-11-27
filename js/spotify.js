@@ -33,6 +33,7 @@ function loadSdk() {
 }
 
 const normApi = j => (!j || !j.item ? null : {
+  uri: j.item.uri, contextUri: j.context?.uri,
   title: j.item.name,
   artist: j.item.artists?.map(a => a.name).join(', ') || j.item.show?.name || '',
   art: j.item.album?.images?.[0]?.url || j.item.images?.[0]?.url || '',
@@ -44,6 +45,7 @@ const normSdk = s => {
   if (!s?.track_window?.current_track) return null;
   const t = s.track_window.current_track;
   return {
+    uri: t.uri, contextUri: s.context?.uri || undefined,
     title: t.name, artist: t.artists.map(a => a.name).join(', '), art: t.album?.images?.[0]?.url || '',
     paused: s.paused, pos: s.position, dur: s.duration, device: 'This browser', deviceId: 'sdk',
     shuffle: s.shuffle, repeat: ['off', 'context', 'track'][s.repeat_mode] || 'off', at: Date.now(),

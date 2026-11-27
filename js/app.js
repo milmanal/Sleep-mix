@@ -22,12 +22,16 @@ const KEY = 'sleepmix.state.v1';
 const DEF = {
   master: 80, balance: 50, ambVol: 70, spVol: 60, localVol: 75,
   timerMin: 45, fadeMin: 15, rate: 100, pitch: true, muffle: 0, reverb: 10, loop: false, lockMode: false,
-  layers: {}, userPresets: [], queue: [], shows: [],
+  layers: {}, userPresets: [], queue: [], shows: [], favItems: [], favLayers: [], bundles: [],
 };
 let S;
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { S = { ...DEF }; }
 for (const l of LAYERS) S.layers[l.id] = { on: false, vol: l.vol ?? 50, param: l.param?.def ?? 50, ...(S.layers[l.id] || {}) };
 if (S.layers.custom) S.layers.custom.on = false; // custom file isn't persisted
+if (S.userPresets?.length) { // older "saved mixes" become bundles
+  S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
+  S.userPresets = [];
+}
 const save = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }, 300);
 
 const POS_KEY = 'sleepmix.positions';
@@ -113,6 +117,7 @@ function renderLayers() {
   $('#layers').innerHTML = GROUPS.map(([g, title]) => `<h3 class="group-title">${title}</h3>` + LAYERS.filter(l => (l.group || 'nature') === g).map(l => {
     const st = S.layers[l.id];
     return `<div class="layer${st.on ? ' on' : ''}" data-id="${l.id}" data-tone="${l.id}">
+      <button class="star" data-star aria-pressed="${S.favLayers.includes(l.id)}" title="Favorite sound" aria-label="Favorite ${esc(l.name)}"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg></button>
       <button class="layer-toggle" aria-pressed="${st.on}">
         <svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[l.id] || ''}</svg>
         <span class="name">${esc(l.name)}</span>
@@ -139,15 +144,20 @@ function updateTile(id) {
 }
 
 $('#layers').addEventListener('click', async e => {
+  const star = e.target.closest('[data-star]');
+  if (star) { toggleFavLayer(star.closest('.layer').dataset.id); return; }
   const btn = e.target.closest('.layer-toggle'); if (!btn) return;
-  const id = btn.closest('.layer').dataset.id, def = LAYERS.find(l => l.id === id), st = S.layers[id];
+  await toggleLayer(btn.closest('.layer').dataset.id);
+});
+async function toggleLayer(id) {
+  const def = LAYERS.find(l => l.id === id), st = S.layers[id];
   if (def.custom && !engine.customBuffer) { $('#customFile').click(); return; }
   st.on = !st.on; save(); updateTile(id);
   if (st.on) {
     if (!ambPlaying) await startAmbience(); else engine.startLayer(def, st.vol, st.param);
   } else engine.stopLayer(id);
-  renderPlayState();
-});
+  renderPlayState(); renderFavLayers();
+}
 $('#layers').addEventListener('input', e => {
   const inp = e.target.closest('input[data-k]'); if (!inp) return;
   const id = inp.closest('.layer').dataset.id, def = LAYERS.find(l => l.id === id), k = inp.dataset.k, v = +inp.value;
@@ -192,8 +202,7 @@ const PRESETS = [
 function renderPresets() {
   const chip = (p, i, user) => `<span class="preset${user ? ' user' : ''}"><button data-preset="${user ? 'u' : 'b'}${i}">${esc(p.name)}</button>${user ? `<button class="x" data-del="${i}" aria-label="Delete preset ${esc(p.name)}">×</button>` : ''}</span>`;
   $('#presets').innerHTML = PRESETS.map((p, i) => chip(p, i)).join('') +
-    S.userPresets.map((p, i) => chip(p, i, true)).join('') +
-    `<button class="preset add" id="savePreset">+ Save current</button>`;
+    `<button class="preset add" id="savePreset">♥ Save as bundle</button>`;
 }
 async function applyPreset(p) {
   for (const l of LAYERS) {
@@ -207,6 +216,7 @@ async function applyPreset(p) {
     }
     updateTile(l.id);
   }
+  renderFavLayers();
   if (p.balance != null) { S.balance = p.balance; $('#balance').value = p.balance; showBalance(); }
   if (p.ambVol != null) { S.ambVol = p.ambVol; $('#ambVol').value = p.ambVol; $('#ambVol').nextElementSibling.textContent = p.ambVol; }
   applyMix(); save();
@@ -214,20 +224,9 @@ async function applyPreset(p) {
   renderPlayState();
 }
 $('#presets').addEventListener('click', e => {
-  const del = e.target.closest('[data-del]');
-  if (del) { S.userPresets.splice(+del.dataset.del, 1); save(); renderPresets(); return; }
-  if (e.target.closest('#savePreset')) {
-    const layers = {};
-    for (const [id, st] of Object.entries(S.layers)) if (st.on) layers[id] = [st.vol, st.param];
-    if (!Object.keys(layers).length) { toast('Turn on a few sounds first.'); return; }
-    const name = prompt('Name this mix', `My mix ${S.userPresets.length + 1}`);
-    if (!name) return;
-    S.userPresets.push({ name: name.slice(0, 40), layers, balance: S.balance, ambVol: S.ambVol });
-    save(); renderPresets(); return;
-  }
+  if (e.target.closest('#savePreset')) { openBundleDialog(); return; }
   const b = e.target.closest('[data-preset]'); if (!b) return;
-  const k = b.dataset.preset;
-  applyPreset(k[0] === 'u' ? S.userPresets[+k.slice(1)] : PRESETS[+k.slice(1)]);
+  applyPreset(PRESETS[+b.dataset.preset.slice(1)]);
 });
 
 // ---------------- Play all ----------------
@@ -412,6 +411,7 @@ $('#spDevRefresh').addEventListener('click', refreshDevices);
 function renderNowPlaying() {
   const s = spState;
   $('#npTitle').textContent = s?.title || 'Nothing playing';
+  $('#npFav').hidden = !s?.uri; if (s?.uri) { $('#npFav').dataset.fav = s.uri; $('#npFav').setAttribute('aria-pressed', isFav(s.uri)); }
   $('#npArtist').textContent = s?.artist || '';
   $('#npDevice').textContent = s?.device ? `on ${s.device}` : '';
   const img = $('#npArt');
@@ -477,6 +477,7 @@ function rowHtml(r, i, list) {
   return `<li class="item${opens ? ' opens' : ''}" data-r="${i}">
     ${art}
     <div class="meta"><div class="t" dir="auto">${esc(r.kind === 'liked' ? 'Liked songs' : d.name)}</div><div class="s" dir="auto">${esc(sub)}</div></div>
+    ${r.kind !== 'liked' ? `<button class="icon-btn sm fav-btn" data-fav="${esc(d.uri)}" aria-pressed="${isFav(d.uri)}" title="Favorite">${ICON_HEART}</button>` : ''}
     ${r.kind === 'episode' || r.kind === 'show' ? `<button class="icon-btn sm speed-btn" data-speed title="Open with speed control">1×</button>` : ''}
     ${list === 'queue' ? `<button class="icon-btn sm" data-rm title="Remove">${ICON_RM}</button>`
       : r.kind === 'track' || r.kind === 'episode' ? `<button class="icon-btn sm" data-add title="Add to sleep queue">${ICON_ADD}</button>` : ''}
@@ -637,6 +638,7 @@ document.addEventListener('click', async e => {
   }
   const rowEl = e.target.closest('.item[data-r]'); if (!rowEl) return;
   const r = REG[li.id]?.[+rowEl.dataset.r]; if (!r) return;
+  if (e.target.closest('[data-fav]')) { toggleFav(spotifyFav(r.kind, r.data)); return; }
   if (e.target.closest('[data-add]')) { S.queue.push(slim(r.data)); save(); renderQueue(); toast('Added to sleep queue'); return; }
   if (e.target.closest('[data-rm]')) { S.queue.splice(+rowEl.dataset.r, 1); save(); renderQueue(); return; }
   if (e.target.closest('[data-speed]')) { openWithSpeed(r); return; }
@@ -755,6 +757,7 @@ function throttledSavePos() { if (Date.now() - lastPosSave > 10000) { lastPosSav
 function renderLocalMeta() {
   const it = items[idx];
   $('#lTitle').textContent = it?.title || 'Nothing loaded';
+  $('#lFav').hidden = it?.kind !== 'remote'; if (it?.kind === 'remote') { $('#lFav').dataset.fav = it.url; $('#lFav').setAttribute('aria-pressed', isFav(it.url)); }
   $('#lSub').textContent = it?.sub || '';
   const img = $('#lArt');
   if (it?.art) { img.src = it.art; img.hidden = false; } else img.hidden = true;
@@ -893,18 +896,195 @@ function showEpisodes(show, eps) {
     return `<li class="item" data-ei="${i}"><div class="meta"><div class="t" dir="auto">${esc(it.title)}</div>
       <div class="s">${it.date ? new Date(it.date).toLocaleDateString() : ''}${it.dur ? ` · ${Math.round(it.dur / 60000)} min` : ''}${prog ? ` · ${Math.round(prog)}% heard` : ''}</div>
       ${prog ? `<div class="mini-progress"><div style="width:${prog}%"></div></div>` : ''}</div>
+      <button class="icon-btn sm fav-btn" data-fav="${esc(it.url)}" aria-pressed="${isFav(it.url)}" title="Favorite">${ICON_HEART}</button>
       <button class="icon-btn sm" data-play title="Play"><svg viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg></button></li>`;
   }).join('') || '<li class="muted small">No episodes found.</li>';
   renderItemLists();
 }
 $('#podEpisodes').addEventListener('click', e => {
   const li = e.target.closest('[data-ei]'); if (!li) return;
+  if (e.target.closest('[data-fav]')) { toggleFav(podFav(epItems[+li.dataset.ei])); return; }
   items = epItems; loadItem(+li.dataset.ei);
 });
 $('#podBack').addEventListener('click', () => { if (shows.length) renderShows(shows); else renderShows(S.shows, 'Recent'); });
 
+
+// ---------------- Favorites & bundles ----------------
+const ICON_HEART = '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.2-8.6C1.4 8.6 3 5 6.5 5c2 0 3.3 1.1 4 2.3h3c.7-1.2 2-2.3 4-2.3C21 5 22.6 8.6 21.2 11.4 19 15.6 12 20 12 20z"/></svg>';
+const isFav = key => !!key && S.favItems.some(f => f.key === key);
+const spotifyFav = (kind, d, contextUri) => ({
+  key: d.uri, src: 'spotify', kind, uri: d.uri, contextUri,
+  title: d.name || d.title, art: imgOf(d) || d.art || '',
+  sub: kind === 'track' ? d.artists?.map(a => a.name).join(', ') : kind === 'episode' ? (d.show?.name || 'Podcast episode') : kind === 'show' ? 'Podcast' : kind === 'playlist' ? 'Playlist' : (d.artist || ''),
+});
+const podFav = it => ({ key: it.url, src: 'pod', kind: 'episode', url: it.url, title: it.title, sub: it.sub, art: it.art, dur: it.dur });
+
+function toggleFav(f) {
+  if (!f?.key) return;
+  const i = S.favItems.findIndex(x => x.key === f.key);
+  if (i >= 0) S.favItems.splice(i, 1); else { S.favItems.unshift(f); toast(`♥ Saved "${f.title}"`); }
+  save(); syncHearts(); renderFavItems();
+}
+function syncHearts() { $$('[data-fav]').forEach(b => b.setAttribute('aria-pressed', isFav(b.dataset.fav))); }
+$('#npFav').addEventListener('click', () => {
+  const s = spState; if (!s?.uri) return;
+  toggleFav(spotifyFav(s.uri.includes(':episode:') ? 'episode' : 'track', { uri: s.uri, name: s.title, art: s.art, artist: s.artist, show: { name: s.artist } }, s.contextUri));
+});
+$('#lFav').addEventListener('click', () => { const it = items[idx]; if (it?.kind === 'remote') toggleFav(podFav(it)); });
+
+function toggleFavLayer(id) {
+  const i = S.favLayers.indexOf(id);
+  if (i >= 0) S.favLayers.splice(i, 1); else S.favLayers.push(id);
+  save();
+  $(`.layer[data-id="${id}"] [data-star]`)?.setAttribute('aria-pressed', S.favLayers.includes(id));
+  renderFavLayers();
+}
+
+function renderFavLayers() {
+  const el = $('#favLayers');
+  el.innerHTML = S.favLayers.map(id => {
+    const l = LAYERS.find(x => x.id === id); if (!l) return '';
+    return `<button class="chip fav-layer" data-layer="${id}" aria-pressed="${S.layers[id].on}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[id] || ''}</svg>${esc(l.name)}</button>`;
+  }).join('');
+  $('#favLayersWrap').hidden = !S.favLayers.length;
+  renderFavEmpty();
+}
+$('#favLayers').addEventListener('click', e => { const c = e.target.closest('[data-layer]'); if (c) toggleLayer(c.dataset.layer); });
+
+function renderFavItems() {
+  $('#favItems').innerHTML = S.favItems.map((f, i) => `<li class="item" data-fi="${i}">
+    <img src="${esc(f.art || '')}" alt="" loading="lazy">
+    <div class="meta"><div class="t" dir="auto">${esc(f.title)}</div><div class="s" dir="auto">${esc(f.src === 'spotify' ? `Spotify · ${f.sub || f.kind}` : `${f.sub || 'Podcast'} · speed control`)}</div></div>
+    <button class="icon-btn sm fav-btn" data-unfav title="Remove from favorites" aria-pressed="true">${ICON_HEART}</button>
+    <button class="icon-btn sm" data-play title="Play">${ICON_PLAY}</button></li>`).join('');
+  $('#favItemsWrap').hidden = !S.favItems.length;
+  renderFavEmpty();
+}
+$('#favItems').addEventListener('click', e => {
+  const li = e.target.closest('[data-fi]'); if (!li) return;
+  const f = S.favItems[+li.dataset.fi];
+  if (e.target.closest('[data-unfav]')) { toggleFav(f); return; }
+  playFav(f);
+});
+
+async function playFav(f) {
+  try {
+    await ensureAudio();
+    if (f.src === 'spotify') {
+      if (!sp.loggedIn) throw new Error('Connect Spotify first (Spotify card).');
+      if (!sp.deviceId) await refreshDevices();
+      if (!sp.deviceId) throw Object.assign(new Error('No Spotify device.'), { status: 404 });
+      if (curEl && !curEl.paused) curEl.pause();
+      if (f.kind === 'playlist' || f.kind === 'show') await sp.play({ context_uri: f.uri });
+      else if (f.contextUri) await sp.play({ context_uri: f.contextUri, offset: { uri: f.uri } }).catch(() => sp.play({ uris: [f.uri] }));
+      else await sp.play({ uris: [f.uri] });
+      toast(`Playing on ${deviceName()}`);
+    } else {
+      if (spState && !spState.paused) await sp.pause().catch(() => {});
+      items = [{ kind: 'remote', url: f.url, title: f.title, sub: f.sub, art: f.art, dur: f.dur }];
+      await loadItem(0);
+    }
+  } catch (e) { if (e.status) spErr(e); else toast(e.message, 'err'); }
+}
+
+// Bundles: sounds + mix (+ effects, content, timer)
+function currentContent() {
+  const it = items[idx];
+  const podIt = it?.kind === 'remote' ? podFav(it) : null;
+  const spIt = spState?.uri ? spotifyFav(spState.uri.includes(':episode:') ? 'episode' : 'track', { uri: spState.uri, name: spState.title, art: spState.art, artist: spState.artist, show: { name: spState.artist } }, spState.contextUri) : null;
+  if (localPlaying() && podIt) return podIt;
+  if (spState && !spState.paused && spIt) return spIt;
+  return podIt || spIt;
+}
+let pendingContent = null;
+function openBundleDialog() {
+  const on = Object.entries(S.layers).filter(([, st]) => st.on);
+  if (!on.length && !currentContent()) { toast('Turn on some sounds or play something first.'); return; }
+  pendingContent = currentContent();
+  $('#bundleName').value = `My bundle ${S.bundles.length + 1}`;
+  $('#bContentRow').hidden = !pendingContent;
+  $('#bInclContent').checked = !!pendingContent;
+  if (pendingContent) $('#bContentLabel').textContent = `What's playing: ${pendingContent.title}`;
+  $('#bFxLabel').textContent = `Speed & effects (${(S.rate / 100).toFixed(2)}×${S.pitch ? '' : ', slowed pitch'}${S.muffle ? `, muffle ${S.muffle}` : ''}${S.reverb ? `, reverb ${S.reverb}` : ''})`;
+  $('#bTimerLabel').textContent = `Start the sleep timer (${fmtMin(S.timerMin)}, ${S.fadeMin} min fade)`;
+  $('#bInclTimer').checked = !!timer;
+  $('#bundleDlg').showModal();
+  $('#bundleName').select();
+}
+$('#saveBundle').addEventListener('click', openBundleDialog);
+$('#bundleDlg').addEventListener('close', () => {
+  if ($('#bundleDlg').returnValue !== 'ok') return;
+  const layers = {};
+  for (const [id, st] of Object.entries(S.layers)) if (st.on && id !== 'custom') layers[id] = [st.vol, st.param];
+  const bn = {
+    name: ($('#bundleName').value.trim() || `My bundle ${S.bundles.length + 1}`).slice(0, 40),
+    layers,
+    mix: { master: S.master, balance: S.balance, ambVol: S.ambVol, spVol: S.spVol, localVol: S.localVol },
+  };
+  if ($('#bInclFx').checked) bn.fx = { rate: S.rate, pitch: S.pitch, muffle: S.muffle, reverb: S.reverb, loop: S.loop };
+  if ($('#bInclContent').checked && pendingContent) bn.content = pendingContent;
+  if ($('#bInclTimer').checked) bn.timer = { min: S.timerMin, fade: S.fadeMin };
+  S.bundles.push(bn); save(); renderBundles();
+  toast(`♥ Saved bundle "${bn.name}"`);
+});
+
+const bundleSummary = bn => {
+  const names = Object.keys(bn.layers || {}).map(id => LAYERS.find(l => l.id === id)?.name).filter(Boolean);
+  const bits = [names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')];
+  if (bn.content) bits.push(bn.content.title);
+  if (bn.fx && bn.fx.rate !== 100) bits.push(`${(bn.fx.rate / 100).toFixed(2)}×`);
+  if (bn.timer) bits.push(`☾ ${fmtMin(bn.timer.min)}`);
+  return bits.filter(Boolean).join(' · ');
+};
+function renderBundles() {
+  $('#bundles').innerHTML = S.bundles.map((bn, i) => `<div class="bundle" data-bi="${i}">
+    <button class="bundle-play" data-restore><span class="bundle-name" dir="auto">${esc(bn.name)}</span><span class="bundle-sub" dir="auto">${esc(bundleSummary(bn))}</span></button>
+    <button class="x" data-del aria-label="Delete bundle ${esc(bn.name)}">×</button></div>`).join('');
+  $('#bundlesWrap').hidden = !S.bundles.length;
+  renderFavEmpty();
+}
+$('#bundles').addEventListener('click', async e => {
+  const el = e.target.closest('[data-bi]'); if (!el) return;
+  const i = +el.dataset.bi;
+  if (e.target.closest('[data-del]')) {
+    if (confirm(`Delete bundle "${S.bundles[i].name}"?`)) { S.bundles.splice(i, 1); save(); renderBundles(); }
+    return;
+  }
+  await restoreBundle(S.bundles[i]);
+});
+
+function setRange(id, v, fmt = x => x) {
+  const el = $('#' + id); el.value = v;
+  const out = el.parentElement.querySelector('output'); if (out) out.textContent = fmt(v);
+}
+async function restoreBundle(bn) {
+  const m = bn.mix || {};
+  for (const k of ['master', 'spVol', 'localVol']) if (m[k] != null) { S[k] = m[k]; setRange(k, m[k]); }
+  await applyPreset({ layers: bn.layers || {}, balance: m.balance, ambVol: m.ambVol });
+  if (bn.fx) {
+    Object.assign(S, bn.fx);
+    setRange('rate', S.rate, v => `${(v / 100).toFixed(2)}×`); setRange('muffle', S.muffle); setRange('reverb', S.reverb);
+    $('#pitch').checked = S.pitch; $('#loopOne').checked = S.loop;
+    applyRate(); renderRateChips(); chain?.setMuffle(S.muffle / 100); chain?.setReverb(S.reverb / 100);
+  }
+  applyMix(); save();
+  if (bn.content) await playFav(bn.content);
+  if (bn.timer) {
+    S.timerMin = bn.timer.min; S.fadeMin = bn.timer.fade; save();
+    renderChips($('#timerChips'), TIMER_OPTS, 'timerMin', fmtMin);
+    renderChips($('#fadeChips'), FADE_OPTS, 'fadeMin', v => `${v} min`);
+    startTimer();
+  }
+  toast(`Restored "${bn.name}"`);
+}
+
+function renderFavEmpty() {
+  $('#favEmpty').hidden = !!(S.bundles.length || S.favItems.length || S.favLayers.length);
+}
+function renderFavorites() { renderBundles(); renderFavLayers(); renderFavItems(); }
+
 // ---------------- Boot ----------------
-renderLayers(); renderPresets(); renderTimer(); renderPlayState();
+renderLayers(); renderPresets(); renderTimer(); renderPlayState(); renderFavorites();
 shows = S.shows; renderShows(shows, shows.length ? 'Recent' : '');
 setFxAvailable(true);
 initSpotify();

@@ -33,6 +33,27 @@
   </header>
 
   <main class="layout">
+    <!-- FAVORITES -->
+    <section class="card favs" aria-labelledby="h-fav">
+      <div class="card-head">
+        <h2 id="h-fav"><svg class="h-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-9.2-8.6C1.4 8.6 3 5 6.5 5c2 0 3.3 1.1 4 2.3h3c.7-1.2 2-2.3 4-2.3C21 5 22.6 8.6 21.2 11.4 19 15.6 12 20 12 20z"/></svg>Favorites</h2>
+        <button class="btn sm" id="saveBundle">+ Save current as bundle</button>
+      </div>
+      <p class="muted small" id="favEmpty">Nothing here yet. A <b>bundle</b> saves your whole setup (sounds, volumes, speed and effects, plus what's playing and the timer if you like) so one tap brings it back. Tap ♥ on episodes and tracks, or ☆ on a sound, to collect them here.</p>
+      <div id="bundlesWrap" hidden>
+        <div class="lab">Bundles. One tap restores everything.</div>
+        <div class="bundles" id="bundles"></div>
+      </div>
+      <div id="favLayersWrap" hidden>
+        <div class="lab">Favorite sounds</div>
+        <div class="chips" id="favLayers"></div>
+      </div>
+      <div id="favItemsWrap" hidden>
+        <div class="lab">Episodes &amp; tracks</div>
+        <ul class="list" id="favItems"></ul>
+      </div>
+    </section>
+
     <!-- MIX -->
     <section class="card mix" aria-labelledby="h-mix">
       <h2 id="h-mix">Mix</h2>
@@ -95,7 +116,7 @@
         <div class="now">
           <div class="art"><img id="npArt" alt=""></div>
           <div class="now-meta">
-            <div id="npTitle" class="np-title">Nothing playing</div>
+            <div class="title-row"><div id="npTitle" class="np-title" dir="auto">Nothing playing</div><button class="icon-btn sm fav-btn" id="npFav" title="Favorite" hidden><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.2-8.6C1.4 8.6 3 5 6.5 5c2 0 3.3 1.1 4 2.3h3c.7-1.2 2-2.3 4-2.3C21 5 22.6 8.6 21.2 11.4 19 15.6 12 20 12 20z"/></svg></button></div>
             <div id="npArtist" class="muted"></div>
             <div id="npDevice" class="muted small"></div>
             <div class="progress"><div id="npBar"></div></div>
@@ -214,7 +235,7 @@
           <div class="now small-now">
             <div class="art"><img id="lArt" alt=""></div>
             <div class="now-meta">
-              <div id="lTitle" class="np-title" dir="auto">Nothing loaded</div>
+              <div class="title-row"><div id="lTitle" class="np-title" dir="auto">Nothing loaded</div><button class="icon-btn sm fav-btn" id="lFav" title="Favorite" hidden><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.2-8.6C1.4 8.6 3 5 6.5 5c2 0 3.3 1.1 4 2.3h3c.7-1.2 2-2.3 4-2.3C21 5 22.6 8.6 21.2 11.4 19 15.6 12 20 12 20z"/></svg></button></div>
               <div id="lSub" class="muted small" dir="auto"></div>
             </div>
           </div>
@@ -261,6 +282,20 @@
     Sleep Mix runs entirely in your browser. Settings are saved on this device.
   </footer>
 
+  <dialog id="bundleDlg">
+    <form method="dialog">
+      <h3>Save as bundle</h3>
+      <input id="bundleName" class="text" maxlength="40" autocomplete="off" dir="auto" aria-label="Bundle name">
+      <p class="muted small">Always saved: which sleep sounds are on, their settings, and the mix volumes.</p>
+      <label class="check" id="bContentRow"><input type="checkbox" id="bInclContent"><span id="bContentLabel"></span></label>
+      <label class="check"><input type="checkbox" id="bInclFx" checked><span id="bFxLabel"></span></label>
+      <label class="check"><input type="checkbox" id="bInclTimer"><span id="bTimerLabel"></span></label>
+      <div class="row dlg-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Save bundle</button>
+      </div>
+    </form>
+  </dialog>
   <input type="file" id="customFile" accept="audio/*" hidden>
   <audio id="lockAudio" playsinline></audio>
   <audio id="localAudio" playsinline preload="auto"></audio>
