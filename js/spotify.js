@@ -12,6 +12,9 @@ const LS = {
   st: 'sleepmix.sp.state', target: 'sleepmix.sp.target',
 };
 
+// Client IDs are public (they appear in every login URL); the client *secret* is never used here.
+const DEFAULT_CLIENT_ID = '5410659d4a224b8a90af653d5f2f0779';
+
 const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const randStr = n => { const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a).slice(0, n); };
@@ -58,7 +61,7 @@ export class SpotifyClient extends EventTarget {
     this.volBlocked = false;
   }
 
-  get clientId() { return localStorage.getItem(LS.cid) || ''; }
+  get clientId() { return localStorage.getItem(LS.cid) || DEFAULT_CLIENT_ID; }
   set clientId(v) { localStorage.setItem(LS.cid, v.trim()); }
   get redirectUri() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
   get loggedIn() { return !!this.tok?.access_token; }

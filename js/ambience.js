@@ -119,7 +119,150 @@ function noiseLayer(id, name, type, level, vol) {
   };
 }
 
+
+// ---------- Sound meditation (sound-bath instruments) ----------
+// Everything is tuned to one root so bowls, gong, chimes and drone blend.
+const ROOT = 136.1; // "Om" pitch, common in sound meditation
+const SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]; // major pentatonic
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const note = (octave = 1) => ROOT * pick(SCALE) * octave;
+
+// Struck bowl / bell: inharmonic partials, each a detuned pair so it "wah-wahs" as it rings.
+function bell(k, out, t, f0, amp, dur, partials, pan = 0) {
+  const ctx = k.ctx, bus = k.gain(1), pn = k.pan(pan);
+  k.chain(bus, pn, out);
+  const nodes = [bus, pn];
+  for (const [ratio, w, beat] of partials) {
+    const g = k.gain(0); g.connect(bus); nodes.push(g);
+    const tau = dur / (4 * Math.sqrt(ratio));
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(amp * w, t + 0.012);
+    g.gain.setTargetAtTime(0, t + 0.012, tau);
+    for (const d of [0, beat]) {
+      const o = ctx.createOscillator(); o.frequency.value = f0 * ratio + d;
+      o.connect(g); o.start(t); o.stop(t + dur); nodes.push(o);
+    }
+  }
+  setTimeout(() => nodes.forEach(n => { try { n.disconnect(); } catch {} }), (t - ctx.currentTime + dur + 1) * 1000);
+}
+const BOWL = [[1, 1, 1.2], [2.71, 0.45, 2.1], [5.15, 0.18, 3.3], [8.43, 0.07, 4.1]];
+const CHIME = [[1, 1, 0.6], [2.76, 0.3, 1.1], [5.4, 0.1, 1.7]];
+
+const MEDITATION = [
+  {
+    id: 'bowls', name: 'Singing bowls', level: 0.9, vol: 55, group: 'meditation', reverb: 0.7,
+    param: { label: 'Strikes', def: 40, fmt: v => (v < 34 ? 'Sparse' : v < 67 ? 'Calm' : 'Frequent') },
+    create(k, out, p) {
+      let P = p;
+      k.every(t => {
+        const f = note(pick([1, 1, 2])), dur = rand(18, 34);
+        bell(k, out, t, f, rand(0.12, 0.22), dur, BOWL, rand(-0.4, 0.4));
+        k.shot(t, out, { noise: 'pink', ft: 'lowpass', f: 900, a: 0.002, d: 0.06, amp: 0.05 }); // soft mallet
+        return t + rand(7, 16) * (1.8 - P * 1.3);
+      }, 3);
+      return { set: v => { P = v; } };
+    },
+  },
+  {
+    id: 'crystal', name: 'Crystal bowl drone', level: 0.8, vol: 45, group: 'meditation', reverb: 0.6,
+    param: { label: 'Brightness', def: 35 },
+    create(k, out, p) {
+      const ctx = k.ctx, lp = k.filter('lowpass', 1200, 0.5); lp.connect(out);
+      const set = v => smooth(lp.frequency, 300 + v * 3000, k);
+      set(p);
+      // Rubbed bowls: long overlapping tones that swell in and out, changing notes slowly.
+      k.every(t => {
+        const f = note(pick([1, 2])), life = rand(28, 45), atk = rand(6, 10), rel = rand(8, 12);
+        const g = k.gain(0), pn = k.pan(rand(-0.5, 0.5)); k.chain(g, pn, lp);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.11, t + atk);
+        g.gain.setValueAtTime(0.11, t + life - rel);
+        g.gain.linearRampToValueAtTime(0, t + life);
+        const oscs = [[f, 1], [f + rand(0.4, 1.2), 0.8], [f * 2.71, 0.08]].map(([fr, w]) => {
+          const o = ctx.createOscillator(), og = k.gain(w); o.frequency.value = fr;
+          k.chain(o, og, g); o.start(t); o.stop(t + life + 0.1); return [o, og];
+        });
+        const am = ctx.createOscillator(), amg = k.gain(0.025); am.frequency.value = rand(0.08, 0.2);
+        k.chain(am, amg, g.gain); am.start(t); am.stop(t + life + 0.1);
+        am.onended = () => { [g, pn, am, amg, ...oscs.flat()].forEach(n => { try { n.disconnect(); } catch {} }); };
+        return t + rand(12, 20);
+      }, 4);
+      return { set };
+    },
+  },
+  {
+    id: 'gong', name: 'Gong', level: 0.75, vol: 40, group: 'meditation', reverb: 0.8,
+    param: { label: 'Frequency', def: 35, fmt: v => (v < 34 ? 'Rare' : v < 67 ? 'Some' : 'Often') },
+    create(k, out, p) {
+      let P = p; const ctx = k.ctx;
+      const strike = t => {
+        const bus = k.gain(1), pn = k.pan(rand(-0.25, 0.25)); k.chain(bus, pn, out);
+        const nodes = [bus, pn], dur = rand(22, 32), f0 = ROOT / 2 * rand(0.95, 1.05);
+        // Low fundamental + a cloud of inharmonic partials that "bloom" after the hit.
+        for (let i = 0; i < 22; i++) {
+          const f = i === 0 ? f0 : f0 * Math.pow(rand(1.3, 22), 1.05);
+          const w = i === 0 ? 0.5 : 0.22 / Math.pow(f / f0, 0.55);
+          const bloom = i === 0 ? 0.02 : rand(0.4, 3) * Math.min(1, f / 800);
+          const o = ctx.createOscillator(), g = k.gain(0);
+          o.frequency.value = f; k.chain(o, g, bus);
+          g.gain.setValueAtTime(0, t);
+          g.gain.linearRampToValueAtTime(w * 0.3, t + 0.02);
+          g.gain.linearRampToValueAtTime(w, t + 0.02 + bloom);
+          g.gain.setTargetAtTime(0, t + 0.02 + bloom, (dur / 4) / Math.pow(f / f0, 0.25));
+          o.start(t); o.stop(t + dur); nodes.push(o, g);
+        }
+        // shimmering wash
+        const s = ctx.createBufferSource(); s.buffer = k.e.noise.pink;
+        const bp = k.filter('bandpass', rand(500, 900), 0.8), wg = k.gain(0);
+        k.chain(s, bp, wg, bus);
+        wg.gain.setValueAtTime(0, t); wg.gain.linearRampToValueAtTime(0.06, t + 2); wg.gain.setTargetAtTime(0, t + 2, 3);
+        s.start(t, Math.random() * 5); s.stop(t + 16); nodes.push(s, bp, wg);
+        setTimeout(() => nodes.forEach(n => { try { n.disconnect(); } catch {} }), (t - ctx.currentTime + dur + 1) * 1000);
+      };
+      let first = true;
+      k.every(t => {
+        if (first) { first = false; strike(t + 0.5); return t + rand(25, 40); }
+        strike(t); return t + rand(30, 70) * (1.7 - P * 1.2);
+      }, 3);
+      return { set: v => { P = v; } };
+    },
+  },
+  {
+    id: 'chimes', name: 'Chimes', level: 0.8, vol: 35, group: 'meditation', reverb: 0.6,
+    param: { label: 'Breeze', def: 35 },
+    create(k, out, p) {
+      let P = p;
+      k.every(t => {
+        const n = 1 + Math.floor(Math.random() * (2 + P * 5));
+        let tt = t;
+        for (let i = 0; i < n; i++) {
+          bell(k, out, tt, note(pick([4, 8])), rand(0.06, 0.13), rand(3, 6), CHIME, rand(-0.6, 0.6));
+          tt += rand(0.12, 0.6);
+        }
+        return tt + rand(4, 14) * (1.6 - P * 1.2);
+      }, 3);
+      return { set: v => { P = v; } };
+    },
+  },
+  {
+    id: 'drone', name: 'Om drone', level: 0.7, vol: 35, group: 'meditation', reverb: 0.4,
+    param: { label: 'Tone', def: 30, fmt: v => (v < 34 ? 'Dark' : v < 67 ? 'Warm' : 'Open') },
+    create(k, out, p) {
+      const lp = k.filter('lowpass', 500, 1.2), g = k.gain(0.5);
+      k.chain(lp, g, out);
+      for (const [f, w] of [[ROOT / 2, 0.35], [ROOT / 2 + 0.3, 0.3], [ROOT * 3 / 4, 0.18], [ROOT, 0.12]]) {
+        const o = k.osc('sawtooth', f), og = k.gain(w); k.chain(o, og, lp);
+      }
+      k.lfo(0.07, 120, lp.frequency);   // slow "breathing" of the timbre
+      k.lfo(0.05, 0.15, g.gain);
+      const set = v => smooth(lp.frequency, 250 + v * 1200, k);
+      set(p); return { set };
+    },
+  },
+];
+
 export const LAYERS = [
+  ...MEDITATION,
   {
     id: 'rain', name: 'Rain', level: 1, vol: 60,
     param: { label: 'Intensity', def: 50 },
@@ -288,7 +431,7 @@ export const LAYERS = [
     },
   },
   {
-    id: 'custom', name: 'Your sound', level: 1, vol: 50, custom: true,
+    id: 'custom', name: 'Your sound', group: 'noise', level: 1, vol: 50, custom: true,
     param: { label: 'Tone', def: 100, fmt: v => (v > 95 ? 'Open' : v < 34 ? 'Dark' : 'Warm') },
     create(k, out, p) {
       const lp = k.filter('lowpass', 20000, 0.5); lp.connect(out);
@@ -323,6 +466,9 @@ export class Engine {
       this.comp = ctx.createDynamicsCompressor();
       this.comp.threshold.value = -8; this.comp.knee.value = 8; this.comp.ratio.value = 4;
       this.comp.attack.value = 0.01; this.comp.release.value = 0.3;
+      this.verbIn = ctx.createGain();
+      const verb = ctx.createConvolver(); verb.buffer = makeImpulse(ctx, 6, 3);
+      this.verbIn.connect(verb); verb.connect(this.bus.amb);
       this.bus.amb.connect(this.makeup);
       this.makeup.connect(this.bus.master);
       this.bus.music.connect(this.bus.master);
@@ -344,6 +490,7 @@ export class Engine {
   startLayer(def, vol, param) {
     if (!this.ctx || this.layers.has(def.id)) return;
     const g = this.ctx.createGain(); g.gain.value = 0; g.connect(this.bus.amb);
+    if (def.reverb) { const send = this.ctx.createGain(); send.gain.value = def.reverb; g.connect(send); send.connect(this.verbIn); }
     const k = kit(this);
     const inst = def.create(k, g, param / 100);
     g.gain.setTargetAtTime(Engine.level(def, vol), this.ctx.currentTime, 0.5);

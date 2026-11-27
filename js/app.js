@@ -88,6 +88,11 @@ async function ensureAudio() {
 
 // ---------------- Ambience ----------------
 const ICONS = {
+  bowls: '<path d="M3 11h18a9 9 0 0 1-18 0z"/><path d="M8 20h8"/><path d="M17 4l-3 5"/>',
+  crystal: '<path d="M4 10h16l-1.5 8a2 2 0 0 1-2 1.7h-9a2 2 0 0 1-2-1.7z"/><path d="M7 6c1.5-1.3 3-1.3 4.5 0s3 1.3 4.5 0"/>',
+  gong: '<circle cx="12" cy="13" r="7"/><circle cx="12" cy="13" r="2.5"/><path d="M5 3h14M8 3v3M16 3v3"/>',
+  chimes: '<path d="M4 3h16"/><path d="M7 3v9M11 3v13M15 3v7M19 3v11"/><circle cx="7" cy="13.5" r="1"/><circle cx="11" cy="17.5" r="1"/><circle cx="15" cy="11.5" r="1"/><circle cx="19" cy="15.5" r="1"/>',
+  drone: '<path d="M2 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0"/><path d="M2 12h20" opacity=".35"/>',
   rain: '<path d="M7 15a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 8a3.5 3.5 0 0 1 .5 7H7z"/><path d="M8 18l-1 2.5M12 18l-1 2.5M16 18l-1 2.5"/>',
   thunder: '<path d="M7 14a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 .5 7"/><path d="M12.5 11l-2.5 4.5h4L11.5 20"/>',
   ocean: '<path d="M2 10c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2"/><path d="M2 15c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2"/><path d="M2 20c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2"/>',
@@ -103,8 +108,9 @@ const ICONS = {
   custom: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
 };
 
+const GROUPS = [['meditation', 'Sound meditation'], ['nature', 'Nature'], ['noise', 'Noise & tones']];
 function renderLayers() {
-  $('#layers').innerHTML = LAYERS.map(l => {
+  $('#layers').innerHTML = GROUPS.map(([g, title]) => `<h3 class="group-title">${title}</h3>` + LAYERS.filter(l => (l.group || 'nature') === g).map(l => {
     const st = S.layers[l.id];
     return `<div class="layer${st.on ? ' on' : ''}" data-id="${l.id}" data-tone="${l.id}">
       <button class="layer-toggle" aria-pressed="${st.on}">
@@ -116,7 +122,7 @@ function renderLayers() {
       <label class="mini"><span>Volume</span><input type="range" min="0" max="100" value="${st.vol}" data-k="vol"><output>${st.vol}</output></label>
       ${l.param ? `<label class="mini"><span>${esc(l.param.label)}</span><input type="range" min="0" max="100" value="${st.param}" data-k="param"><output>${esc(l.param.fmt ? l.param.fmt(st.param) : st.param)}</output></label>` : ''}
     </div>`;
-  }).join('');
+  }).join('')).join('');
 }
 
 function updateTile(id) {
@@ -174,6 +180,8 @@ function stopAmbience() { ambPlaying = false; engine.stopAll(); renderPlayState(
 
 // ---------------- Presets ----------------
 const PRESETS = [
+  { name: 'Sound bath', layers: { bowls: [60, 40], crystal: [45, 35], gong: [40, 30], chimes: [25, 30], drone: [30, 30] } },
+  { name: 'Bowls & ocean', layers: { bowls: [55, 35], crystal: [35, 30], ocean: [45, 60] } },
   { name: 'Rainy night', layers: { rain: [70, 55], thunder: [40, 35], brown: [30, 35] } },
   { name: 'Ocean drift', layers: { ocean: [75, 55], wind: [25, 30] } },
   { name: 'Cabin fire', layers: { fire: [70, 50], rain: [35, 30], wind: [22, 40] } },
@@ -335,6 +343,16 @@ $('#lockMode').addEventListener('change', async e => {
 // ---------------- Spotify ----------------
 bindRange('spVol', 'spVol', applySpotifyVol);
 
+const diag = { account: null, player: null, devices: null, last: null };
+function setDiag(k, ok, msg) { diag[k] = { ok, msg }; renderDiag(); }
+function renderDiag() {
+  const rows = [['account', 'Account'], ['player', 'In-browser player'], ['devices', 'Devices'], ['last', 'Last action']];
+  $('#spDiagList').innerHTML = rows.filter(([k]) => diag[k]).map(([k, label]) =>
+    `<li class="${diag[k].ok ? 'ok' : 'bad'}"><span>${diag[k].ok ? '✓' : '✕'}</span><b>${label}</b> ${esc(diag[k].msg)}</li>`).join('');
+  const bad = Object.values(diag).some(d => d && !d.ok);
+  $('#spDiag').classList.toggle('has-bad', bad);
+  if (bad) $('#spDiag').open = true;
+}
 function renderSpotifyAuth() {
   const on = sp.loggedIn;
   $('#spSetup').hidden = on; $('#spMain').hidden = !on; $('#spLogout').hidden = !on;
@@ -353,7 +371,7 @@ $('#spConnect').addEventListener('click', async () => {
 });
 $('#spLogout').addEventListener('click', () => { sp.logout(); spState = null; renderSpotifyAuth(); renderPlayState(); });
 sp.addEventListener('auth', renderSpotifyAuth);
-sp.addEventListener('sdkerror', e => toast(e.detail, 'warn'));
+sp.addEventListener('sdkerror', e => { toast(e.detail, 'warn'); setDiag('player', false, e.detail); });
 sp.addEventListener('devices', () => refreshDevices());
 sp.addEventListener('volblocked', () => toast("This device doesn't allow remote volume control. The sleep timer will pause it at the end instead of fading.", 'warn'));
 sp.addEventListener('state', e => { if (e.detail || sp.target !== 'sdk') { spState = e.detail; renderNowPlaying(); renderPlayState(); } });
@@ -361,7 +379,10 @@ sp.addEventListener('state', e => { if (e.detail || sp.target !== 'sdk') { spSta
 async function refreshDevices() {
   if (!sp.loggedIn) return;
   let list = [];
-  try { list = await sp.devices(); } catch {}
+  try { list = await sp.devices(); } catch (e) { setDiag('devices', false, e.message); }
+  if (sp.sdkDeviceId) setDiag('player', true, 'Ready. Music can play in this tab.');
+  const n = list.filter(d => d.id !== sp.sdkDeviceId).length;
+  setDiag('devices', n > 0 || !!sp.sdkDeviceId, n ? `${n} other device${n > 1 ? 's' : ''} found` : sp.sdkDeviceId ? 'Only this browser. Open the Spotify app on your phone to control it from here.' : 'None found. Open the Spotify app on this phone or computer, play anything for a second, then press ↻.');
   const opts = [];
   if (sp.sdkDeviceId) opts.push({ id: 'sdk', name: 'This browser' });
   for (const d of list) {
@@ -404,7 +425,13 @@ function renderSpProgress() {
   $('#npPos').textContent = fmtTime(pos / 1000); $('#npDur').textContent = fmtTime(s.dur / 1000);
 }
 
-const spAct = fn => async () => { try { await fn(); } catch (e) { toast(e.status === 404 ? 'No active Spotify device. Pick one under "Play on".' : e.message, 'err'); } };
+const spErr = e => {
+  const msg = e.status === 404 ? 'No active Spotify device. Pick one under "Play on" (open the Spotify app first).'
+    : e.status === 403 ? `Spotify refused (${e.message}). Playback control needs Premium, and your email must be listed under User Management.`
+    : e.message;
+  toast(msg, 'err'); setDiag('last', false, msg);
+};
+const spAct = fn => async () => { try { await fn(); setDiag('last', true, 'OK'); } catch (e) { spErr(e); } };
 $('#spPlay').addEventListener('click', spAct(async () => {
   if (spState && !spState.paused) await sp.pause();
   else { await ensureAudio(); await sp.resume(); }
@@ -485,7 +512,8 @@ document.addEventListener('click', async e => {
     else if (list === 'library') await sp.play({ context_uri: library[i].uri });
     else if (list === 'liked') { liked ||= await sp.liked(); await sp.play({ uris: liked.map(t => t.uri) }); }
     if (!ambPlaying && Object.values(S.layers).some(s => s.on)) startAmbience();
-  } catch (err) { toast(err.status === 404 ? 'No active Spotify device. Pick one under "Play on".' : err.message, 'err'); }
+    setDiag('last', true, 'Playing');
+  } catch (err) { spErr(err); }
 });
 $('#queuePlay').addEventListener('click', spAct(async () => {
   if (!S.queue.length) return;
@@ -494,19 +522,22 @@ $('#queuePlay').addEventListener('click', spAct(async () => {
 $('#queueClear').addEventListener('click', () => { S.queue = []; save(); renderQueue(); });
 
 async function initSpotify() {
-  try { if (await sp.handleRedirect()) toast('Connected to Spotify'); } catch (e) { toast(e.message, 'err'); }
+  try { if (await sp.handleRedirect()) toast('Connected to Spotify'); }
+  catch (e) { toast(e.message, 'err'); $('#spSetupErr').textContent = `Last attempt failed: ${e.message}`; $('#spSetupErr').hidden = false; }
   renderSpotifyAuth(); renderQueue();
   if (!sp.loggedIn) return;
   try {
     const me = await sp.api('GET', '/me');
     $('#spUser').textContent = me.display_name || me.id || '';
-    if (me.product && me.product !== 'premium') toast('Spotify Premium is required to control playback.', 'warn');
+    if (me.product && me.product !== 'premium') { toast('Spotify Premium is required to control playback.', 'warn'); setDiag('account', false, `${me.display_name || me.id}: not Premium, so playback can't be controlled.`); }
+    else setDiag('account', true, `${me.display_name || me.id}${me.product ? ` (${me.product})` : ''}`);
   } catch (e) {
-    if (e.status === 403) toast('Spotify refused access. Add your account email under User Management in your Spotify app settings.', 'err');
-    else toast(e.message, 'err');
+    const msg = e.status === 403 ? `Spotify refused access (${e.message}). Add your Spotify email under User Management in the developer dashboard.` : e.message;
+    toast(msg, 'err'); setDiag('account', false, msg);
     if (!sp.loggedIn) { renderSpotifyAuth(); return; }
   }
-  sp.initPlayer().catch(e => toast(e.message, 'warn'));
+  setDiag('player', true, 'Starting…');
+  sp.initPlayer().catch(e => { toast(e.message, 'warn'); setDiag('player', false, e.message); });
   refreshDevices();
   sp.refresh();
 }

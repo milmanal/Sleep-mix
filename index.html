@@ -72,13 +72,23 @@
             <div class="copyline"><code id="redirectUri"></code><button class="btn ghost sm" id="copyRedirect">Copy</button></div>
           </li>
           <li>In the app's <b>User Management</b>, add the email of your Spotify account.</li>
-          <li>Paste the app's Client ID here:</li>
+          <li>Client ID (already filled in for your app):</li>
         </ol>
         <div class="row">
           <input id="clientId" class="text" placeholder="Client ID" autocomplete="off" spellcheck="false">
           <button id="spConnect" class="btn primary">Connect</button>
         </div>
+        <p class="note" id="spSetupErr" hidden></p>
         <p class="muted small">Requires Spotify Premium. Your login stays in this browser. There's no server.</p>
+        <details class="trouble">
+          <summary>Login not working?</summary>
+          <ul>
+            <li><b>"INVALID_CLIENT: Invalid redirect URI"</b> on Spotify's page: the Redirect URI in your Spotify app must match the one above exactly, including the capital S and the trailing <code>/</code>. Press <i>Save</i> at the bottom of the Spotify settings page.</li>
+            <li><b>"INVALID_CLIENT: Invalid client"</b>: the Client ID box has the wrong value. Use the Client ID, not the Client secret.</li>
+            <li><b>Logged in, then an error about the user</b> (403): in your Spotify app, open <i>User Management</i> and add the email address of the Spotify account you log in with.</li>
+            <li><b>Nothing plays in the browser</b>: in your Spotify app settings, tick <i>Web Playback SDK</i> as well as Web API. On a phone, the browser can't play Spotify. Open the Spotify app and choose it under <i>Play on</i>.</li>
+          </ul>
+        </details>
       </div>
 
       <div id="spMain" hidden>
@@ -109,6 +119,10 @@
           <select id="spDevice"></select>
           <button class="icon-btn sm" id="spDevRefresh" title="Refresh devices"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
         </div>
+        <details class="diag" id="spDiag">
+          <summary>Connection status</summary>
+          <ul id="spDiagList"></ul>
+        </details>
         <p class="note"><b>Speed:</b> Spotify streams are DRM-locked, so no web app can change their speed or add effects to them. Podcasts that are also published outside Spotify (most are) can be slowed down under <a href="#localCard">Podcasts &amp; audio</a>.</p>
 
         <div class="tabs" role="tablist">
