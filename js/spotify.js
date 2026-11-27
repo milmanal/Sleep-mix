@@ -57,6 +57,7 @@ export class SpotifyClient extends EventTarget {
     this.player = null;
     this.sdkDeviceId = null;
     this.target = localStorage.getItem(LS.target) || '';
+    this.targetExplicit = !!this.target;
     this.vol = { sent: null, want: null, timer: null };
     this.volBlocked = false;
   }
@@ -66,7 +67,10 @@ export class SpotifyClient extends EventTarget {
   get redirectUri() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
   get loggedIn() { return !!this.tok?.access_token; }
   get deviceId() { return this.target === 'sdk' ? this.sdkDeviceId : this.target || null; }
-  setTarget(id) { this.target = id; localStorage.setItem(LS.target, id); this.vol.sent = null; this.volBlocked = false; }
+  setTarget(id, explicit = false) {
+    this.target = id; this.vol.sent = null; this.volBlocked = false;
+    if (explicit) { this.targetExplicit = true; localStorage.setItem(LS.target, id); }
+  }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
   // ---------- Auth (Authorization Code + PKCE) ----------
@@ -163,7 +167,7 @@ export class SpotifyClient extends EventTarget {
     });
     player.addListener('ready', ({ device_id }) => {
       this.sdkDeviceId = device_id;
-      if (!this.target) this.setTarget('sdk');
+      if (!this.targetExplicit) this.setTarget('sdk');
       this.emit('devices');
     });
     player.addListener('not_ready', () => { this.sdkDeviceId = null; this.emit('devices'); });
@@ -234,8 +238,19 @@ export class SpotifyClient extends EventTarget {
 
   // ---------- Library ----------
   search(q) {
-    return this.api('GET', `/search?${new URLSearchParams({ q, type: 'track,playlist', limit: '10' })}`);
+    return this.api('GET', `/search?${new URLSearchParams({ q, type: 'track,episode,show,playlist', limit: '10', market: 'from_token' })}`);
   }
+  async playlistItems(id) {
+    // Newer API path first, older one as fallback.
+    let j;
+    try { j = await this.api('GET', `/playlists/${id}/items?limit=100&market=from_token`); }
+    catch (e) { if (e.status !== 404 && e.status !== 400) throw e; j = await this.api('GET', `/playlists/${id}/tracks?limit=100&market=from_token`); }
+    return (j?.items || []).map(i => i.item || i.track).filter(t => t && t.uri && !t.uri.startsWith('spotify:local'));
+  }
+  showEpisodes(id) {
+    return this.api('GET', `/shows/${id}/episodes?limit=50&market=from_token`).then(j => (j?.items || []).filter(Boolean));
+  }
+  myShows() { return this.api('GET', '/me/shows?limit=50').then(j => (j?.items || []).map(i => i.show).filter(Boolean)); }
   myPlaylists() { return this.api('GET', '/me/playlists?limit=50').then(j => (j?.items || []).filter(Boolean)); }
   liked() { return this.api('GET', '/me/tracks?limit=50').then(j => (j?.items || []).map(i => i.track).filter(Boolean)); }
 }

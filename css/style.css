@@ -196,6 +196,11 @@ select option { background: #121838; }
 .item .meta { min-width: 0; flex: 1; cursor: pointer; }
 .item .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .92rem; }
 .item .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; color: var(--muted); }
+.drill-head { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; position: sticky; top: 0; background: #111737; z-index: 1; }
+.drill-head .np-title { flex: 1; min-width: 0; }
+.item.opens .meta .t::after { content: ' ›'; color: var(--muted); }
+.speed-btn { font: 600 .74rem var(--font); color: var(--accent-2); border: 1px solid rgba(127,209,199,.35); width: auto; padding: 0 8px; height: 28px; border-radius: 999px; }
+#spFilters { margin: 8px 0 0; }
 .sep { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 10px 6px 4px; }
 .mini-progress { height: 3px; background: rgba(255,255,255,.08); border-radius: 3px; margin-top: 4px; }
 .mini-progress div { height: 100%; background: var(--accent-2); border-radius: 3px; }

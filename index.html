@@ -102,6 +102,11 @@
             <div class="times muted small"><span id="npPos">0:00</span><span id="npDur">0:00</span></div>
           </div>
         </div>
+        <div class="row device-row">
+          <label for="spDevice" class="lab">Plays on</label>
+          <select id="spDevice"></select>
+          <button class="icon-btn sm" id="spDevRefresh" title="Refresh devices"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+        </div>
         <div class="transport">
           <button class="icon-btn" id="spShuffle" aria-pressed="false" title="Shuffle"><svg viewBox="0 0 24 24"><path d="M4 7h3c4 0 6 10 10 10h3M4 17h3c1.5 0 2.7-1.4 3.7-3M14 9.5C15 8.2 16 7 17 7h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
           <button class="icon-btn" id="spPrev" title="Previous"><svg viewBox="0 0 24 24"><path d="M18 6v12L9 12zM6 6v12"/></svg></button>
@@ -114,11 +119,6 @@
           <input type="range" id="spVol" min="0" max="100">
           <output></output>
         </label>
-        <div class="row device-row">
-          <label for="spDevice" class="lab">Play on</label>
-          <select id="spDevice"></select>
-          <button class="icon-btn sm" id="spDevRefresh" title="Refresh devices"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
-        </div>
         <details class="diag" id="spDiag">
           <summary>Connection status</summary>
           <ul id="spDiagList"></ul>
@@ -131,7 +131,13 @@
           <button role="tab" aria-selected="false" data-tab="queue">Sleep queue <span id="queueCount" class="count"></span></button>
         </div>
         <div class="tabpanel" data-panel="search">
-          <input id="spSearch" class="text" type="search" placeholder="Search tracks or playlists…" autocomplete="off">
+          <input id="spSearch" class="text" type="search" placeholder="Search songs, podcasts, playlists…" autocomplete="off" dir="auto">
+          <div class="chips small-chips" id="spFilters">
+            <button class="chip" data-f="all" aria-pressed="true">All</button>
+            <button class="chip" data-f="tracks" aria-pressed="false">Songs</button>
+            <button class="chip" data-f="podcasts" aria-pressed="false">Podcasts</button>
+            <button class="chip" data-f="playlists" aria-pressed="false">Playlists</button>
+          </div>
           <ul id="spResults" class="list"></ul>
         </div>
         <div class="tabpanel" data-panel="library" hidden>
@@ -140,7 +146,7 @@
         <div class="tabpanel" data-panel="queue" hidden>
           <div class="row"><button class="btn sm" id="queuePlay">Play queue</button><button class="btn ghost sm" id="queueClear">Clear</button></div>
           <ul id="spQueue" class="list"></ul>
-          <p class="muted small" id="queueEmpty">Use <b>+</b> on search results to build a playlist for tonight.</p>
+          <p class="muted small" id="queueEmpty">Use <b>+</b> on songs or episodes to build tonight's list.</p>
         </div>
       </div>
     </section>

@@ -376,30 +376,34 @@ sp.addEventListener('devices', () => refreshDevices());
 sp.addEventListener('volblocked', () => toast("This device doesn't allow remote volume control. The sleep timer will pause it at the end instead of fading.", 'warn'));
 sp.addEventListener('state', e => { if (e.detail || sp.target !== 'sdk') { spState = e.detail; renderNowPlaying(); renderPlayState(); } });
 
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+let lastDevices = [];
 async function refreshDevices() {
   if (!sp.loggedIn) return;
   let list = [];
   try { list = await sp.devices(); } catch (e) { setDiag('devices', false, e.message); }
+  lastDevices = list;
   if (sp.sdkDeviceId) setDiag('player', true, 'Ready. Music can play in this tab.');
-  const n = list.filter(d => d.id !== sp.sdkDeviceId).length;
-  setDiag('devices', n > 0 || !!sp.sdkDeviceId, n ? `${n} other device${n > 1 ? 's' : ''} found` : sp.sdkDeviceId ? 'Only this browser. Open the Spotify app on your phone to control it from here.' : 'None found. Open the Spotify app on this phone or computer, play anything for a second, then press ↻.');
+  const others = list.filter(d => d.id && d.id !== sp.sdkDeviceId);
+  setDiag('devices', others.length > 0 || !!sp.sdkDeviceId, others.length ? `${others.length} other device${others.length > 1 ? 's' : ''} found` : sp.sdkDeviceId ? 'Only this browser.' : 'None found. Open the Spotify app on this phone, play anything for a second, then press ↻.');
   const opts = [];
   if (sp.sdkDeviceId) opts.push({ id: 'sdk', name: 'This browser' });
-  for (const d of list) {
-    if (d.id === sp.sdkDeviceId || !d.id) continue;
-    opts.push({ id: d.id, name: `${d.name} (${d.type.toLowerCase()})${d.is_active ? ' · active' : ''}` });
-  }
+  for (const d of others) opts.push({ id: d.id, name: `${d.name} · ${d.type.toLowerCase()}${d.is_active ? ' (active)' : ''}` });
   const sel = $('#spDevice');
-  if (!opts.length) { sel.innerHTML = '<option value="">No devices. Open Spotify somewhere.</option>'; return; }
+  if (!opts.length) { sel.innerHTML = '<option value="">No devices. Open the Spotify app.</option>'; return; }
   sel.innerHTML = opts.map(o => `<option value="${esc(o.id)}">${esc(o.name)}</option>`).join('');
-  if (!opts.some(o => o.id === sp.target)) {
-    const active = list.find(d => d.is_active && d.id !== sp.sdkDeviceId);
-    sp.setTarget(active ? active.id : sp.sdkDeviceId ? 'sdk' : opts[0].id);
+  const valid = opts.some(o => o.id === sp.target);
+  if (!valid || !sp.targetExplicit) {
+    // Auto-pick: this browser if it can play; on a phone, this phone's Spotify app; then whatever is active.
+    const phone = isMobile && others.find(d => d.type === 'Smartphone');
+    const auto = sp.sdkDeviceId ? 'sdk' : phone ? phone.id : (others.find(d => d.is_active) || others[0]).id;
+    if (!valid || sp.target !== auto) sp.setTarget(auto, false);
   }
   sel.value = sp.target;
 }
+const deviceName = () => sp.target === 'sdk' ? 'this browser' : lastDevices.find(d => d.id === sp.target)?.name || 'the selected device';
 $('#spDevice').addEventListener('change', async e => {
-  sp.setTarget(e.target.value);
+  sp.setTarget(e.target.value, true);
   try { if (spState) await sp.transfer(!spState.paused); applySpotifyVol(); setTimeout(() => sp.refresh(), 1200); }
   catch (err) { toast(err.message, 'err'); }
 });
@@ -451,68 +455,200 @@ $$('[data-tab]').forEach(b => b.addEventListener('click', () => {
   if (b.dataset.tab === 'library') loadLibrary();
 }));
 
-const trackRow = (t, i, list) => `<li class="item" data-i="${i}" data-list="${list}">
-  <img src="${esc(t.album?.images?.at(-1)?.url || '')}" alt="" loading="lazy">
-  <div class="meta"><div class="t" dir="auto">${esc(t.name)}</div><div class="s" dir="auto">${esc(t.artists?.map(a => a.name).join(', '))}</div></div>
-  ${list !== 'queue' ? `<button class="icon-btn sm" data-add title="Add to sleep queue"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>` : `<button class="icon-btn sm" data-rm title="Remove"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`}
-  <button class="icon-btn sm" data-play title="Play"><svg viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg></button>
-</li>`;
-const ctxRow = (p, i, list, sub) => `<li class="item" data-i="${i}" data-list="${list}">
-  <img src="${esc(p.images?.at(-1)?.url || p.images?.[0]?.url || '')}" alt="" loading="lazy">
-  <div class="meta"><div class="t" dir="auto">${esc(p.name)}</div><div class="s">${esc(sub)}</div></div>
-  <button class="icon-btn sm" data-play title="Play"><svg viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg></button>
-</li>`;
+// ---- Spotify lists: tracks, episodes, playlists, shows (with drill-in) ----
+const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg>';
+const ICON_ADD = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+const ICON_RM = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const imgOf = o => o?.album?.images?.at(-1)?.url || o?.images?.at(-1)?.url || o?.images?.[0]?.url || '';
+const mins = ms => (ms ? `${Math.round(ms / 60000)} min` : '');
 
-let results = { tracks: [], playlists: [] }, library = [], liked = null;
+// Each list element keeps its rows; a row = { kind, data, play() }.
+const REG = {};
+function rowHtml(r, i, list) {
+  const d = r.data;
+  let sub = '';
+  if (r.kind === 'track') sub = d.artists?.map(a => a.name).join(', ');
+  else if (r.kind === 'episode') sub = [d.show?.name, d.release_date, mins(d.duration_ms)].filter(Boolean).join(' · ');
+  else if (r.kind === 'playlist') sub = `Playlist · ${d.tracks?.total ?? d.items?.total ?? ''} items`;
+  else if (r.kind === 'show') sub = `Podcast · ${d.publisher || ''}`;
+  else if (r.kind === 'liked') sub = 'Your latest 50';
+  const opens = r.kind === 'playlist' || r.kind === 'show' || r.kind === 'liked';
+  const art = r.kind === 'liked' ? '<div class="liked-art">♥</div>' : `<img src="${esc(imgOf(d))}" alt="" loading="lazy">`;
+  return `<li class="item${opens ? ' opens' : ''}" data-r="${i}">
+    ${art}
+    <div class="meta"><div class="t" dir="auto">${esc(r.kind === 'liked' ? 'Liked songs' : d.name)}</div><div class="s" dir="auto">${esc(sub)}</div></div>
+    ${r.kind === 'episode' || r.kind === 'show' ? `<button class="icon-btn sm speed-btn" data-speed title="Open with speed control">1×</button>` : ''}
+    ${list === 'queue' ? `<button class="icon-btn sm" data-rm title="Remove">${ICON_RM}</button>`
+      : r.kind === 'track' || r.kind === 'episode' ? `<button class="icon-btn sm" data-add title="Add to sleep queue">${ICON_ADD}</button>` : ''}
+    <button class="icon-btn sm" data-play title="Play">${ICON_PLAY}</button>
+  </li>`;
+}
+function renderRows(el, rows, { head = '', list = '' } = {}) {
+  REG[el.id] = rows;
+  el.innerHTML = head + (rows.length ? rows.map((r, i) => r.sep ? `<li class="sep">${esc(r.sep)}</li>` : rowHtml(r, i, list)).join('') : '<li class="muted small">Nothing here.</li>');
+}
+const sepRow = label => ({ sep: label });
+
+// Row factories. `ctx` = playlist/show URI so playback continues after the chosen item.
+const trackR = (t, siblings, ctx) => ({ kind: 'track', data: t, play: () => ctx
+  ? sp.play({ context_uri: ctx, offset: { uri: t.uri } })
+  : sp.play({ uris: siblings.map(x => x.uri), offset: { uri: t.uri } }) });
+const episodeR = (ep, ctx) => ({ kind: 'episode', data: ep, play: () => ctx
+  ? sp.play({ context_uri: ctx, offset: { uri: ep.uri } }) : sp.play({ uris: [ep.uri] }) });
+const playlistR = p => ({ kind: 'playlist', data: p, play: () => sp.play({ context_uri: p.uri }), open: () => openPlaylist(p) });
+const showR = sh => ({ kind: 'show', data: sh, play: () => sp.play({ context_uri: sh.uri }), open: () => openShow(sh) });
+
+// Drill-in views stack per panel
+const VIEW = { spResults: [], spLibrary: [] };
+function pushView(elId, title, loader, playAll) {
+  const el = $('#' + elId);
+  VIEW[elId].push({ title, loader, playAll });
+  el.innerHTML = '<li class="muted small">Loading…</li>';
+  showTop(elId);
+}
+async function showTop(elId) {
+  const el = $('#' + elId), v = VIEW[elId].at(-1);
+  if (!v) { if (elId === 'spResults') renderSearch(); else renderLibrary(); return; }
+  const head = `<li class="drill-head"><button class="btn ghost sm" data-back>← Back</button><span class="np-title" dir="auto">${esc(v.title)}</span>${v.playAll ? `<button class="btn sm" data-playall>Play all</button>` : ''}</li>`;
+  try { renderRows(el, await v.loader(), { head }); }
+  catch (e) { el.innerHTML = head + `<li class="muted small">${esc(e.message)}</li>`; }
+  el.scrollTop = 0;
+}
+function openPlaylist(p) {
+  pushView(currentListId(), p.name, async () => {
+    const items = await sp.playlistItems(p.id);
+    const tracks = items.filter(x => x.type === 'track');
+    return items.map(x => x.type === 'episode' ? episodeR(x, p.uri) : trackR(x, tracks, p.uri));
+  }, () => sp.play({ context_uri: p.uri }));
+}
+function openShow(sh) {
+  pushView(currentListId(), sh.name, async () => (await sp.showEpisodes(sh.id)).map(ep => episodeR({ ...ep, show: { name: sh.name } }, sh.uri)),
+    () => sp.play({ context_uri: sh.uri }));
+}
+function openLiked() {
+  pushView('spLibrary', 'Liked songs', async () => { liked ||= await sp.liked(); return liked.map(t => trackR(t, liked)); },
+    async () => { liked ||= await sp.liked(); return sp.play({ uris: liked.map(t => t.uri) }); });
+}
+const currentListId = () => ($('[data-panel="library"]').hidden ? 'spResults' : 'spLibrary');
+
+// tabs (Spotify)
+$$('[data-tab]').forEach(b => b.addEventListener('click', () => {
+  $$('[data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
+  $$('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+  if (b.dataset.tab === 'library') loadLibrary();
+}));
+
+// Search
+let searchRes = null, searchFilter = 'all';
 const doSearch = debounce(async q => {
-  if (!q.trim()) { $('#spResults').innerHTML = ''; return; }
+  VIEW.spResults = [];
+  if (!q.trim()) { searchRes = null; $('#spResults').innerHTML = ''; return; }
   try {
     const j = await sp.search(q);
-    results.tracks = (j.tracks?.items || []).filter(Boolean);
-    results.playlists = (j.playlists?.items || []).filter(Boolean);
-    $('#spResults').innerHTML =
-      results.tracks.map((t, i) => trackRow(t, i, 'tracks')).join('') +
-      (results.playlists.length ? '<li class="sep">Playlists</li>' : '') +
-      results.playlists.map((p, i) => ctxRow(p, i, 'playlists', `Playlist · ${p.owner?.display_name || ''}`)).join('');
+    const clean = k => (j[k]?.items || []).filter(Boolean);
+    searchRes = { tracks: clean('tracks'), episodes: clean('episodes'), shows: clean('shows'), playlists: clean('playlists') };
+    renderSearch();
   } catch (e) { toast(e.message, 'err'); }
 }, 400);
+function renderSearch() {
+  if (!searchRes) { $('#spResults').innerHTML = ''; return; }
+  const { tracks, episodes, shows, playlists } = searchRes;
+  const groups = [
+    ['tracks', 'Tracks', tracks.map(t => trackR(t, tracks))],
+    ['podcasts', 'Podcast episodes', episodes.map(ep => episodeR(ep))],
+    ['podcasts', 'Podcasts', shows.map(showR)],
+    ['playlists', 'Playlists', playlists.map(playlistR)],
+  ].filter(([f, , rows]) => rows.length && (searchFilter === 'all' || searchFilter === f));
+  const rows = [];
+  for (const [, label, rs] of groups) rows.push(sepRow(label), ...(searchFilter === 'all' ? rs.slice(0, 5) : rs));
+  renderRows($('#spResults'), rows);
+}
 $('#spSearch').addEventListener('input', e => doSearch(e.target.value));
+$('#spFilters').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  searchFilter = c.dataset.f;
+  $$('#spFilters .chip').forEach(x => x.setAttribute('aria-pressed', x === c));
+  VIEW.spResults = []; renderSearch();
+});
 
+// Library
+let library = null, libShows = [], liked = null;
 async function loadLibrary() {
-  if (library.length) return;
+  if (library) return;
   $('#spLibrary').innerHTML = '<li class="muted small">Loading…</li>';
   try {
-    library = await sp.myPlaylists();
-    $('#spLibrary').innerHTML =
-      `<li class="item" data-list="liked" data-i="0"><div class="liked-art">♥</div><div class="meta"><div class="t">Liked songs</div><div class="s">Your latest 50</div></div><button class="icon-btn sm" data-play title="Play"><svg viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg></button></li>` +
-      library.map((p, i) => ctxRow(p, i, 'library', `${p.tracks?.total ?? p.items?.total ?? ''} tracks`)).join('');
-  } catch (e) { $('#spLibrary').innerHTML = `<li class="muted small">${esc(e.message)}</li>`; }
+    [library, libShows] = await Promise.all([sp.myPlaylists(), sp.myShows().catch(() => [])]);
+    renderLibrary();
+  } catch (e) { library = null; $('#spLibrary').innerHTML = `<li class="muted small">${esc(e.message)}</li>`; }
+}
+function renderLibrary() {
+  if (!library) return;
+  const rows = [{ kind: 'liked', data: {}, play: async () => { liked ||= await sp.liked(); return sp.play({ uris: liked.map(t => t.uri) }); }, open: openLiked }];
+  if (libShows.length) rows.push(sepRow('Your podcasts'), ...libShows.map(showR));
+  rows.push(sepRow('Your playlists'), ...library.map(playlistR));
+  renderRows($('#spLibrary'), rows);
 }
 
+// Queue
 function renderQueue() {
-  $('#spQueue').innerHTML = S.queue.map((t, i) => trackRow(t, i, 'queue')).join('');
+  renderRows($('#spQueue'), S.queue.map(t => (t.type === 'episode' ? episodeR(t) : trackR(t, S.queue))).map(r => ({ ...r, play: () => sp.play({ uris: S.queue.map(t => t.uri), offset: { uri: r.data.uri } }) })), { list: 'queue' });
   $('#queueEmpty').hidden = S.queue.length > 0;
   $('#queueCount').textContent = S.queue.length || '';
 }
-const slimTrack = t => ({ uri: t.uri, name: t.name, artists: t.artists?.map(a => ({ name: a.name })), album: { images: t.album?.images?.slice(-1) } });
+const slim = t => ({ uri: t.uri, type: t.type, name: t.name, artists: t.artists?.map(a => ({ name: a.name })), album: t.album ? { images: t.album.images?.slice(-1) } : undefined, images: t.images?.slice(-1), show: t.show ? { name: t.show.name } : undefined, duration_ms: t.duration_ms });
+
+// Spotify episode → same episode via RSS, where speed control works
+async function openWithSpeed(r) {
+  let showName = r.kind === 'show' ? r.data.name : r.data.show?.name;
+  try {
+    if (!showName && r.kind === 'episode') showName = (await sp.api('GET', `/episodes/${r.data.id}?market=from_token`))?.show?.name;
+    if (!showName) throw new Error('Could not tell which podcast this is.');
+    toast(`Looking up "${showName}" outside Spotify…`);
+    $('#localCard').scrollIntoView({ behavior: 'smooth' });
+    $$('[data-ltab]')[0].click();
+    $('#podSearch').value = showName;
+    const found = await searchPodcasts(showName);
+    shows = found;
+    if (!found.length) { renderShows([]); throw new Error(`"${showName}" isn't in the public podcast directory, so speed control isn't possible for it.`); }
+    const show = found[0];
+    const eps = await episodesFor(show);
+    showEpisodes(show, eps);
+    if (r.kind === 'episode') {
+      const norm = s => (s || '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+      const i = epItems.findIndex(x => norm(x.title) === norm(r.data.name)) >= 0
+        ? epItems.findIndex(x => norm(x.title) === norm(r.data.name))
+        : epItems.findIndex(x => norm(x.title).includes(norm(r.data.name)) || norm(r.data.name).includes(norm(x.title)));
+      if (i >= 0) {
+        if (spState && !spState.paused) await sp.pause().catch(() => {});
+        items = epItems; await loadItem(i);
+        toast('Playing here, so the speed control works.');
+      } else toast('Found the podcast. Pick the episode from the list.');
+    }
+  } catch (e) { toast(e.message, 'err'); }
+}
 
 document.addEventListener('click', async e => {
-  const row = e.target.closest('.item[data-list]'); if (!row || !row.closest('.spotify')) return;
-  const list = row.dataset.list, i = +row.dataset.i;
+  const li = e.target.closest('.spotify .list');
+  if (!li) return;
+  if (e.target.closest('[data-back]')) { VIEW[li.id]?.pop(); showTop(li.id); return; }
+  if (e.target.closest('[data-playall]')) {
+    try { await ensureAudio(); await VIEW[li.id].at(-1).playAll(); setDiag('last', true, `Playing on ${deviceName()}`); toast(`Playing on ${deviceName()}`); } catch (err) { spErr(err); }
+    return;
+  }
+  const rowEl = e.target.closest('.item[data-r]'); if (!rowEl) return;
+  const r = REG[li.id]?.[+rowEl.dataset.r]; if (!r) return;
+  if (e.target.closest('[data-add]')) { S.queue.push(slim(r.data)); save(); renderQueue(); toast('Added to sleep queue'); return; }
+  if (e.target.closest('[data-rm]')) { S.queue.splice(+rowEl.dataset.r, 1); save(); renderQueue(); return; }
+  if (e.target.closest('[data-speed]')) { openWithSpeed(r); return; }
+  if (!e.target.closest('[data-play]') && r.open) { r.open(); return; }
+  if (!e.target.closest('[data-play]') && !e.target.closest('.meta')) return;
   try {
-    if (e.target.closest('[data-add]')) {
-      S.queue.push(slimTrack(results.tracks[i])); save(); renderQueue(); toast('Added to sleep queue'); return;
-    }
-    if (e.target.closest('[data-rm]')) { S.queue.splice(i, 1); save(); renderQueue(); return; }
-    if (!e.target.closest('[data-play]') && !e.target.closest('.meta')) return;
     await ensureAudio();
-    if (list === 'tracks') await sp.play({ uris: results.tracks.map(t => t.uri), offset: { position: i } });
-    else if (list === 'queue') await sp.play({ uris: S.queue.map(t => t.uri), offset: { position: i } });
-    else if (list === 'playlists') await sp.play({ context_uri: results.playlists[i].uri });
-    else if (list === 'library') await sp.play({ context_uri: library[i].uri });
-    else if (list === 'liked') { liked ||= await sp.liked(); await sp.play({ uris: liked.map(t => t.uri) }); }
+    if (!sp.deviceId) throw Object.assign(new Error('No Spotify device selected.'), { status: 404 });
+    await r.play();
+    toast(`Playing on ${deviceName()}`);
     if (!ambPlaying && Object.values(S.layers).some(s => s.on)) startAmbience();
-    setDiag('last', true, 'Playing');
+    setDiag('last', true, `Playing on ${deviceName()}`);
   } catch (err) { spErr(err); }
 });
 $('#queuePlay').addEventListener('click', spAct(async () => {
