@@ -316,7 +316,7 @@ const MEDITATION = [
     // Distant "aaah" voices. Measured in the reference: notes of the drone's key (mostly B, F#, A, E,
     // plus D, C#) at 740-1500 Hz, phrases of 2-7 s with 0.2-6 s gaps, often 2-3 notes together,
     // slow pitch drift (~0.4 Hz, +-0.6%), about 27 dB below the drone, mostly centred.
-    id: 'choir', name: 'Distant choir', level: 1, vol: 45, group: 'meditation', reverb: 1,
+    id: 'choir', name: 'Distant choir', level: 1.6, vol: 45, group: 'meditation', reverb: 1,
     param: { label: 'Movement', def: 40, fmt: v => (v < 25 ? 'Still' : v < 55 ? 'Gentle' : v < 80 ? 'Flowing' : 'Wide') },
     extra: [
       { id: 'pitch', label: 'Pitch', def: 72, fmt: v => noteName(choirCenter(v / 100)) },
@@ -350,7 +350,7 @@ const MEDITATION = [
         k.chain(mix, g, pn, bus);
         // slow drift + light vibrato that sets in after the attack
         const drift = ctx.createOscillator(); drift.frequency.value = rand(0.25, 0.5);
-        const dg = k.gain(rand(6, 11)); drift.connect(dg); dg.connect(tri.detune); dg.connect(saw.detune);
+        const dg = k.gain(rand(9, 14)); drift.connect(dg); dg.connect(tri.detune); dg.connect(saw.detune);
         const vib = ctx.createOscillator(); vib.frequency.value = rand(4.5, 5.5);
         const vg = k.gain(0); vib.connect(vg); vg.connect(tri.detune); vg.connect(saw.detune);
         vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(rand(4, 8), t + atk + 0.5);
@@ -379,11 +379,11 @@ const MEDITATION = [
           if (scale[best].w > scale[cur].w) cur = best;
         }
         const len = rand(2.5, 7), amp = rand(0.05, 0.08);
-        sing(t, scale[cur].f, len, rand(-0.3, 0.3), amp);
+        sing(t, scale[cur].f, len, rand(-0.18, 0.18), amp);
         const extra = (Math.random() < VOICES ? 1 : 0) + (Math.random() < VOICES * VOICES ? 1 : 0);
         for (let i = 0; i < extra; i++) {
           const h = Math.max(0, Math.min(scale.length - 1, cur + pick([-3, -2, 2, 3])));
-          sing(t + rand(0.2, 1.8), scale[h].f, len * rand(0.7, 1.05), rand(-0.5, 0.5), amp * rand(0.5, 0.8));
+          sing(t + rand(0.2, 1.8), scale[h].f, len * rand(0.7, 1.05), rand(-0.3, 0.3), amp * rand(0.5, 0.8));
         }
         return t + len * rand(0.55, 1.05) + rand(0.2, 4.5) * (1.2 - M * 0.5);
       }, 4);

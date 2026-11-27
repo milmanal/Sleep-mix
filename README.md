@@ -4,9 +4,9 @@ A sleep-focused mixer that runs entirely in the browser. It layers your Spotify 
 
 ## What it does
 
-Hear it: [`samples/deep-drone-sample.mp3`](samples/deep-drone-sample.mp3) (the *Deep meditation* preset) and [`samples/soundbath-sample.mp3`](samples/soundbath-sample.mp3) (an earlier version of *Sound bath*).
+Hear it: [`samples/deep-meditation-sample.mp3`](samples/deep-meditation-sample.mp3) (the *Deep meditation* preset: drone and distant choir) and [`samples/soundbath-sample.mp3`](samples/soundbath-sample.mp3) (an earlier version of *Sound bath*).
 
-- **Sound meditation**: a deep A-major drone modelled on a measured reference recording (55 Hz bass, slowly breathing detuned pad), plus singing bowls, crystal bowl drone, gong and chimes, all tuned to A.
+- **Sound meditation**: a deep A-major drone modelled on a measured reference recording (55 Hz bass, slowly breathing detuned pad), a distant "aah" choir singing a slow melody in the same key (adjustable movement, pitch and number of voices), and an Evolve control that lets the drone drift over minutes. Plus singing bowls, crystal bowl drone, gong and chimes, all tuned to A.
 - **Sleep sounds, generated live** (no audio files): rain, distant thunder, ocean waves, wind, fireplace, forest stream, summer night, fan, brown/pink/white noise, binaural beats (delta/theta, needs headphones), plus a loop of your own file. Each layer has a volume and a character control (intensity, swell, crackle…). Includes presets, and you can save your own.
 - **Spotify**: search, your playlists, Liked songs and a "sleep queue". Play in the browser or control any Spotify Connect device (e.g. your phone). Has its own volume and follows the mix and the timer fade.
 - **Podcasts & audio**: search the Apple Podcasts directory, or paste an RSS feed, MP3 link or local file. **Speed 0.5×–2×**, keep pitch or let it drop ("slowed"), muffle and reverb. Episodes resume where you fell asleep.
