@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sleep Mix</title>
+  <meta name="description" content="Layer your Spotify music with generated sleep sounds. Mix every layer, set a sleep timer, drift off.">
+  <meta name="theme-color" content="#080c1c">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b9c2ff' d='M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div class="sky" aria-hidden="true"></div>
+
+  <header class="top">
+    <a class="brand" href="./">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+      <span>Sleep Mix</span>
+    </a>
+    <div class="top-right">
+      <span id="timerBadge" class="badge" hidden></span>
+      <button id="playAll" class="btn primary play-all" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+        <span class="lbl">Play</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- MIX -->
+    <section class="card mix" aria-labelledby="h-mix">
+      <h2 id="h-mix">Mix</h2>
+      <label class="slider">
+        <span class="lab">Master</span>
+        <input type="range" id="master" min="0" max="100">
+        <output></output>
+      </label>
+      <div class="balance">
+        <div class="balance-ends"><span>Music</span><output id="balanceOut"></output><span>Ambience</span></div>
+        <input type="range" id="balance" min="0" max="100" aria-label="Balance between music and ambience">
+      </div>
+      <label class="slider">
+        <span class="lab">Ambience</span>
+        <input type="range" id="ambVol" min="0" max="100">
+        <output></output>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="lockMode">
+        <span>Keep sounds playing with the screen locked <em>(phones, experimental)</em></span>
+      </label>
+    </section>
+
+    <!-- SPOTIFY -->
+    <section class="card spotify" aria-labelledby="h-sp">
+      <div class="card-head">
+        <h2 id="h-sp"><svg class="sp-logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 9.5c3.5-1 7.5-.6 10.5 1M7.5 12.6c3-.8 6.2-.4 8.7 1M8 15.5c2.4-.6 4.8-.3 6.8.8"/></svg>Spotify</h2>
+        <span id="spUser" class="muted"></span>
+        <button id="spLogout" class="btn ghost sm" hidden>Disconnect</button>
+      </div>
+
+      <div id="spSetup">
+        <p class="lead">Connect Spotify to play your own tracks and playlists under the sleep sounds. One-time setup, about two minutes:</p>
+        <ol class="steps">
+          <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify Developer Dashboard</a> and create an app. Tick <b>Web API</b> and <b>Web Playback SDK</b>.</li>
+          <li>Add this exact Redirect URI:
+            <div class="copyline"><code id="redirectUri"></code><button class="btn ghost sm" id="copyRedirect">Copy</button></div>
+          </li>
+          <li>In the app's <b>User Management</b>, add the email of your Spotify account.</li>
+          <li>Paste the app's Client ID here:</li>
+        </ol>
+        <div class="row">
+          <input id="clientId" class="text" placeholder="Client ID" autocomplete="off" spellcheck="false">
+          <button id="spConnect" class="btn primary">Connect</button>
+        </div>
+        <p class="muted small">Requires Spotify Premium. Your login stays in this browser. There's no server.</p>
+      </div>
+
+      <div id="spMain" hidden>
+        <div class="now">
+          <div class="art"><img id="npArt" alt=""></div>
+          <div class="now-meta">
+            <div id="npTitle" class="np-title">Nothing playing</div>
+            <div id="npArtist" class="muted"></div>
+            <div id="npDevice" class="muted small"></div>
+            <div class="progress"><div id="npBar"></div></div>
+            <div class="times muted small"><span id="npPos">0:00</span><span id="npDur">0:00</span></div>
+          </div>
+        </div>
+        <div class="transport">
+          <button class="icon-btn" id="spShuffle" aria-pressed="false" title="Shuffle"><svg viewBox="0 0 24 24"><path d="M4 7h3c4 0 6 10 10 10h3M4 17h3c1.5 0 2.7-1.4 3.7-3M14 9.5C15 8.2 16 7 17 7h3M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></button>
+          <button class="icon-btn" id="spPrev" title="Previous"><svg viewBox="0 0 24 24"><path d="M18 6v12L9 12zM6 6v12"/></svg></button>
+          <button class="icon-btn big" id="spPlay" title="Play/pause"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+          <button class="icon-btn" id="spNext" title="Next"><svg viewBox="0 0 24 24"><path d="M6 6v12l9-6zM18 6v12"/></svg></button>
+          <button class="icon-btn" id="spRepeat" aria-pressed="false" title="Repeat"><svg viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/></svg><span class="rep1">1</span></button>
+        </div>
+        <label class="slider">
+          <span class="lab">Spotify volume</span>
+          <input type="range" id="spVol" min="0" max="100">
+          <output></output>
+        </label>
+        <div class="row device-row">
+          <label for="spDevice" class="lab">Play on</label>
+          <select id="spDevice"></select>
+          <button class="icon-btn sm" id="spDevRefresh" title="Refresh devices"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+        </div>
+        <p class="note"><b>Speed:</b> Spotify streams are DRM-locked, so no web app can change their speed or add effects to them. Podcasts that are also published outside Spotify (most are) can be slowed down under <a href="#localCard">Podcasts &amp; audio</a>.</p>
+
+        <div class="tabs" role="tablist">
+          <button role="tab" aria-selected="true" data-tab="search">Search</button>
+          <button role="tab" aria-selected="false" data-tab="library">Library</button>
+          <button role="tab" aria-selected="false" data-tab="queue">Sleep queue <span id="queueCount" class="count"></span></button>
+        </div>
+        <div class="tabpanel" data-panel="search">
+          <input id="spSearch" class="text" type="search" placeholder="Search tracks or playlists…" autocomplete="off">
+          <ul id="spResults" class="list"></ul>
+        </div>
+        <div class="tabpanel" data-panel="library" hidden>
+          <ul id="spLibrary" class="list"></ul>
+        </div>
+        <div class="tabpanel" data-panel="queue" hidden>
+          <div class="row"><button class="btn sm" id="queuePlay">Play queue</button><button class="btn ghost sm" id="queueClear">Clear</button></div>
+          <ul id="spQueue" class="list"></ul>
+          <p class="muted small" id="queueEmpty">Use <b>+</b> on search results to build a playlist for tonight.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TIMER -->
+    <section class="card timer" aria-labelledby="h-timer">
+      <h2 id="h-timer">Sleep timer</h2>
+      <div class="timer-display" id="timerDisplay">Off</div>
+      <div class="lab">Stop after</div>
+      <div class="chips" id="timerChips"></div>
+      <div class="lab">Fade out over the last</div>
+      <div class="chips" id="fadeChips"></div>
+      <div class="row">
+        <button id="timerStart" class="btn primary">Start timer</button>
+        <button id="timerExtend" class="btn ghost" hidden>+15 min</button>
+        <button id="timerCancel" class="btn ghost" hidden>Cancel</button>
+      </div>
+      <p class="muted small">Fades every layer, including Spotify, then pauses everything.</p>
+    </section>
+
+    <!-- AMBIENCE -->
+    <section class="card ambience" aria-labelledby="h-amb">
+      <div class="card-head">
+        <h2 id="h-amb">Sleep sounds</h2>
+        <span class="muted small">Generated live. Every layer has its own volume.</span>
+      </div>
+      <div class="presets" id="presets"></div>
+      <div class="layers" id="layers"></div>
+    </section>
+
+    <!-- PODCASTS & AUDIO -->
+    <section class="card local" id="localCard" aria-labelledby="h-local">
+      <div class="card-head">
+        <h2 id="h-local">Podcasts &amp; audio</h2>
+        <span class="muted small">Played directly, so you get speed control, muffle and reverb</span>
+      </div>
+      <div class="local-grid">
+        <div>
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="true" data-ltab="pods">Podcasts</button>
+            <button role="tab" aria-selected="false" data-ltab="files">Files &amp; links</button>
+          </div>
+          <div class="tabpanel" data-lpanel="pods">
+            <input id="podSearch" class="text" type="search" placeholder="Search podcasts, e.g. הכי טוב שלנו" autocomplete="off" dir="auto">
+            <div id="podShows" class="shows"></div>
+            <div id="podEpisodesHead" class="ep-head" hidden>
+              <button class="btn ghost sm" id="podBack">← Shows</button>
+              <span id="podShowName" class="np-title"></span>
+            </div>
+            <ul id="podEpisodes" class="list tall" hidden></ul>
+          </div>
+          <div class="tabpanel" data-lpanel="files" hidden>
+            <label class="btn file-btn">
+              <input type="file" id="localFiles" accept="audio/*" multiple hidden>
+              Add audio files
+            </label>
+            <div class="row">
+              <input id="urlInput" class="text" placeholder="Paste a podcast RSS feed or MP3 link" autocomplete="off">
+              <button class="btn sm" id="urlAdd">Add</button>
+            </div>
+            <ul id="localList" class="list"></ul>
+          </div>
+        </div>
+        <div>
+          <div class="now small-now">
+            <div class="art"><img id="lArt" alt=""></div>
+            <div class="now-meta">
+              <div id="lTitle" class="np-title" dir="auto">Nothing loaded</div>
+              <div id="lSub" class="muted small" dir="auto"></div>
+            </div>
+          </div>
+          <div class="progress seek" id="lSeek"><div id="lBar"></div></div>
+          <div class="times muted small"><span id="lPos">0:00</span><span id="lDur">0:00</span></div>
+          <div class="transport local-transport">
+            <button class="icon-btn" id="lPrev" title="Previous"><svg viewBox="0 0 24 24"><path d="M18 6v12L9 12zM6 6v12"/></svg></button>
+            <button class="icon-btn" id="lBack" title="Back 15 seconds"><span class="skip">-15</span></button>
+            <button class="icon-btn big" id="lPlay" title="Play/pause"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+            <button class="icon-btn" id="lFwd" title="Forward 30 seconds"><span class="skip">+30</span></button>
+            <button class="icon-btn" id="lNext" title="Next"><svg viewBox="0 0 24 24"><path d="M6 6v12l9-6zM18 6v12"/></svg></button>
+          </div>
+          <label class="slider">
+            <span class="lab">Volume</span>
+            <input type="range" id="localVol" min="0" max="100">
+            <output></output>
+          </label>
+          <label class="slider">
+            <span class="lab">Speed</span>
+            <input type="range" id="rate" min="50" max="200" step="5">
+            <output></output>
+          </label>
+          <div class="chips small-chips" id="rateChips"></div>
+          <label class="check"><input type="checkbox" id="pitch"><span>Keep pitch. Untick for a deeper, "slowed" sound</span></label>
+          <label class="slider fx">
+            <span class="lab">Muffle</span>
+            <input type="range" id="muffle" min="0" max="100">
+            <output></output>
+          </label>
+          <label class="slider fx">
+            <span class="lab">Reverb</span>
+            <input type="range" id="reverb" min="0" max="100">
+            <output></output>
+          </label>
+          <p class="note" id="fxNote" hidden>This podcast host doesn't let browsers process its audio, so muffle and reverb are off for it. Speed and volume still work.</p>
+          <label class="check"><input type="checkbox" id="loopOne"><span>Loop current item</span></label>
+          <p class="muted small">Episodes resume from where you left off.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot muted small">
+    Sleep Mix runs entirely in your browser. Settings are saved on this device.
+  </footer>
+
+  <input type="file" id="customFile" accept="audio/*" hidden>
+  <audio id="lockAudio" playsinline></audio>
+  <audio id="localAudio" playsinline preload="auto"></audio>
+  <audio id="directAudio" playsinline preload="auto"></audio>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>
