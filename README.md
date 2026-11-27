@@ -6,7 +6,6 @@ A sleep-focused mixer that runs entirely in the browser. It layers your Spotify 
 
 Hear it: [`samples/soundbath-sample.mp3`](samples/soundbath-sample.mp3), 30 seconds of the *Sound bath* preset.
 
-
 - **Sound meditation**: singing bowls, crystal bowl drone, gong, chimes and an Om drone, tuned to one key and sharing a reverb.
 - **Sleep sounds, generated live** (no audio files): rain, distant thunder, ocean waves, wind, fireplace, forest stream, summer night, fan, brown/pink/white noise, binaural beats (delta/theta, needs headphones), plus a loop of your own file. Each layer has a volume and a character control (intensity, swell, crackle…). Includes presets, and you can save your own.
 - **Spotify**: search, your playlists, Liked songs and a "sleep queue". Play in the browser or control any Spotify Connect device (e.g. your phone). Has its own volume and follows the mix and the timer fade.
