@@ -36,6 +36,7 @@ if (S.userPresets?.length) { // older "saved mixes" become bundles
   S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
   S.userPresets = [];
 }
+if (S.choirV !== 2 && S.layers.choir) { S.layers.choir.x = { ...S.layers.choir.x, pitch: 45 }; S.choirV = 2; } // pitch scale changed
 const save = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }, 300);
 
 const POS_KEY = 'sleepmix.positions';
@@ -206,7 +207,7 @@ function stopAmbience() { ambPlaying = false; engine.stopAll(); renderPlayState(
 
 // ---------------- Presets ----------------
 const PRESETS = [
-  { name: 'Deep meditation', layers: { drone: [65, 70, { evolve: 50 }], choir: [45, 40, { pitch: 72, voices: 50 }] } },
+  { name: 'Deep meditation', layers: { drone: [65, 70, { evolve: 50 }], choir: [45, 40, { pitch: 45, voices: 50 }] } },
   { name: 'Sound bath', layers: { drone: [45, 60, { evolve: 40 }], bowls: [50, 35], crystal: [35, 35], gong: [35, 30], chimes: [20, 30] } },
   { name: 'Bowls & ocean', layers: { bowls: [55, 35], crystal: [35, 30], ocean: [45, 60] } },
   { name: 'Rainy night', layers: { rain: [70, 55], thunder: [40, 35], brown: [30, 35] } },
