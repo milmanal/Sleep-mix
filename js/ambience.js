@@ -126,6 +126,9 @@ function noiseLayer(id, name, type, level, vol) {
 const ROOT = 110;
 const SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]; // A major pentatonic: A B C# E F#
 const pick = a => a[Math.floor(Math.random() * a.length)];
+const choirCenter = v => 220 * Math.pow(2, 0.6 + v * 2.3); // Pitch slider -> centre of the melody (Hz)
+const NOTE_NAMES = 'A A# B C C# D D# E F F# G G#'.split(' ');
+const noteName = f => { const n = Math.round(12 * Math.log2(f / 55)); return NOTE_NAMES[((n % 12) + 12) % 12] + (1 + Math.floor((n + 9) / 12)); };
 const note = (octave = 1) => ROOT * pick(SCALE) * octave;
 
 // Struck bowl / bell: inharmonic partials, each a detuned pair so it "wah-wahs" as it rings.
@@ -246,38 +249,148 @@ const MEDITATION = [
     },
   },
   {
-    // Modelled on a measured reference: a mono 55 Hz sub carrying ~75% of the energy, plus a static
-    // A-major pad (E2 A2 C#3 E3 A3 E4, just intonation). Each pad note is 3 slightly detuned voices
-    // spread L/C/R, giving a slow shimmer; upper notes fade in and out every 5-15 s, ~7 dB of swell.
+    // Modelled on a measured reference (min 28-30 of a sound-meditation episode): a mono 55 Hz sub with
+    // ~75% of the energy, a static A-major pad (E2 A2 C#3 E3 A3 E4, just intonation), each note as 3
+    // slightly detuned voices spread L/C/R, ~7 dB swells every 5-15 s, no binaural beat.
+    // "Evolve" adds what the full 31-minute recording does: note balance and brightness drift over
+    // minutes, and colour notes (F#3 G#3 B3 D4) rise and sink.
     id: 'drone', name: 'Deep drone', level: 0.6, vol: 60, group: 'meditation', reverb: 0.25,
     param: { label: 'Bass', def: 70, fmt: v => (v < 34 ? 'Light' : v < 67 ? 'Full' : 'Deep') },
-    create(k, out, p) {
+    extra: [{ id: 'evolve', label: 'Evolve', def: 50, fmt: v => (v < 5 ? 'Static' : v < 40 ? 'Subtle' : v < 75 ? 'Drifting' : 'Wandering') }],
+    create(k, out, p, x) {
+      let E = x.evolve ?? 0.5;
       const sub = k.gain(0.4);
       k.chain(k.osc('sine', 55), sub, out);
       k.lfo(0.09, 0.05, sub.gain);
       const lp = k.filter('lowpass', 700, 0.5), pad = k.gain(0.8);
       k.chain(pad, lp, out);
+      const voice = (f, g, spread, pans = [-0.75, 0, 0.75]) => [[-spread, pans[0], 0.5], [0, pans[1], 0.35], [spread * rand(0.4, 1), pans[2], 0.5]]
+        .map(([d, pan, w], i) => {
+          const o = k.osc(i === 1 ? 'triangle' : 'sine', f + d), og = k.gain(w), pn = k.pan(pan);
+          k.chain(o, og, pn, g); return { o, f, d };
+        });
       const NOTES = [[82.5, 0.3, true], [110, 0.36, true], [137.5, 0.22], [165, 0.22], [220, 0.25], [330, 0.12]];
       const notes = NOTES.map(([f, level, always]) => {
         const g = k.gain(always ? level : 0); g.connect(pad);
-        const spread = rand(0.15, 0.9);
-        [[-spread, -0.75, 0.5], [0, 0, 0.35], [spread * rand(0.4, 1), 0.75, 0.5]].forEach(([d, pan, w], i) => {
-          const o = k.osc(i === 1 ? 'triangle' : 'sine', f + d), og = k.gain(w), pn = k.pan(pan);
-          k.chain(o, og, pn, g);
-        });
-        return { g, level, always };
+        return { g, level, always, bias: 1, voices: voice(f, g, rand(0.15, 0.9)) };
       });
-      // Whole-pad breathing (~7 dB) plus notes fading in and out independently.
+      // colour notes, silent until Evolve brings one in
+      const COLOURS = [183.33, 206.25, 247.5, 293.33].map(f => {
+        const g = k.gain(0); g.connect(pad); voice(f, g, rand(0.2, 0.7), [-0.5, 0, 0.5]); return g;
+      });
+      // breathing (~7 dB) and notes fading in and out
       k.every(t => { pad.gain.setTargetAtTime(rand(0.4, 1), t, rand(2.5, 4)); return t + rand(6, 13); }, 4);
       k.every(t => {
         for (const n of notes) {
           const target = n.always ? n.level * rand(0.6, 1.15) : Math.random() < 0.7 ? n.level * rand(0.6, 1.2) : 0;
-          n.g.gain.setTargetAtTime(target, t, rand(2.5, 5));
+          n.g.gain.setTargetAtTime(target * n.bias, t, rand(2.5, 5));
         }
         return t + rand(7, 14);
       }, 4);
+      // slow evolution over minutes
+      let first = true;
+      k.every(t => {
+        if (first) { first = false; return t + rand(15, 30); }
+        if (E > 0.02) {
+          for (const n of notes) n.bias = Math.min(2, Math.max(0.3, n.bias * Math.pow(2, rand(-1, 1) * E * 1.1)));
+          lp.frequency.setTargetAtTime(700 * Math.pow(2, rand(-1, 0.8) * E), t, 12);
+          const sf = 1 + rand(-0.6, 0.8) * E;
+          for (const n of notes) for (const v of n.voices) if (v.d) v.o.frequency.setTargetAtTime(v.f + v.d * sf, t, 10);
+          if (Math.random() < E * 0.45) {
+            const g = pick(COLOURS), hold = rand(25, 90);
+            g.gain.setTargetAtTime(rand(0.05, 0.12) * (0.5 + E), t, 8);
+            g.gain.setTargetAtTime(0, t + hold, 10);
+          }
+        } else {
+          for (const n of notes) n.bias = 1;
+          lp.frequency.setTargetAtTime(700, t, 8);
+        }
+        return t + rand(20, 60);
+      }, 5);
       const set = v => smooth(sub.gain, 0.1 + 0.4 * v, k);
-      set(p); return { set };
+      set(p);
+      return { set, extra: (key, v) => { if (key === 'evolve') E = v; } };
+    },
+  },
+  {
+    // Distant "aaah" voices. Measured in the reference: notes of the drone's key (mostly B, F#, A, E,
+    // plus D, C#) at 740-1500 Hz, phrases of 2-7 s with 0.2-6 s gaps, often 2-3 notes together,
+    // slow pitch drift (~0.4 Hz, +-0.6%), about 27 dB below the drone, mostly centred.
+    id: 'choir', name: 'Distant choir', level: 1, vol: 45, group: 'meditation', reverb: 1,
+    param: { label: 'Movement', def: 40, fmt: v => (v < 25 ? 'Still' : v < 55 ? 'Gentle' : v < 80 ? 'Flowing' : 'Wide') },
+    extra: [
+      { id: 'pitch', label: 'Pitch', def: 72, fmt: v => noteName(choirCenter(v / 100)) },
+      { id: 'voices', label: 'Voices', def: 50, fmt: v => (v < 25 ? 'Solo' : v < 70 ? '1–2' : '2–3') },
+    ],
+    create(k, out, p, x) {
+      let M = p, PITCH = x.pitch ?? 0.72, VOICES = x.voices ?? 0.5;
+      const ctx = k.ctx;
+      const bus = k.gain(1), hp = k.filter('highpass', 200, 0.5), lp = k.filter('lowpass', 2600, 0.5);
+      k.chain(bus, hp, lp, out);
+      const SC = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3]; // A B C# D E F#
+      const W = [3, 4, 2, 1.5, 3, 4];                    // B and F# most common, as measured
+      const scale = [];
+      for (const base of [110, 220, 440, 880, 1760]) SC.forEach((r, i) => { if (base * r < 2400) scale.push({ f: base * r, w: W[i] }); });
+      const nearest = f => scale.reduce((bi, n, i) => (Math.abs(Math.log(n.f / f)) < Math.abs(Math.log(scale[bi].f / f)) ? i : bi), 0);
+      let cur = nearest(choirCenter(PITCH));
+
+      const sing = (t, f, len, pan, amp) => {
+        const atk = rand(1, 2.2), rel = rand(1.8, 3.2);
+        const g = k.gain(0), pn = k.pan(pan), nodes = [g, pn];
+        const mix = k.gain(1); nodes.push(mix);
+        // body (round, flute-like) + vowel colour ("ah" formants on a brighter source)
+        const tri = ctx.createOscillator(); tri.type = 'triangle'; tri.frequency.value = f;
+        const saw = ctx.createOscillator(); saw.type = 'sawtooth'; saw.frequency.value = f; saw.detune.value = rand(-6, 6);
+        const tg = k.gain(0.55), sg = k.gain(0.3);
+        const f1 = k.filter('bandpass', 760, 4), f2 = k.filter('bandpass', 1180, 6), f3 = k.filter('bandpass', 2500, 8);
+        const g1 = k.gain(1), g2 = k.gain(0.6), g3 = k.gain(0.18);
+        k.chain(tri, tg, mix);
+        saw.connect(sg); sg.connect(f1); sg.connect(f2); sg.connect(f3);
+        k.chain(f1, g1, mix); k.chain(f2, g2, mix); k.chain(f3, g3, mix);
+        k.chain(mix, g, pn, bus);
+        // slow drift + light vibrato that sets in after the attack
+        const drift = ctx.createOscillator(); drift.frequency.value = rand(0.25, 0.5);
+        const dg = k.gain(rand(6, 11)); drift.connect(dg); dg.connect(tri.detune); dg.connect(saw.detune);
+        const vib = ctx.createOscillator(); vib.frequency.value = rand(4.5, 5.5);
+        const vg = k.gain(0); vib.connect(vg); vg.connect(tri.detune); vg.connect(saw.detune);
+        vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(rand(4, 8), t + atk + 0.5);
+        nodes.push(tri, saw, tg, sg, f1, f2, f3, g1, g2, g3, drift, dg, vib, vg);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(amp, t + atk);
+        g.gain.setValueAtTime(amp, t + Math.max(atk, len - rel));
+        g.gain.linearRampToValueAtTime(0, t + len + 0.01);
+        const end = t + len + 0.1;
+        [tri, saw, drift, vib].forEach(o => { o.start(t); o.stop(end); });
+        vib.onended = () => nodes.forEach(n => { try { n.disconnect(); } catch {} });
+      };
+
+      k.every(t => {
+        // melodic step: Movement sets how far the line wanders; it is pulled back toward Pitch
+        const maxStep = 1 + Math.round(M * 3);
+        let step = Math.round(rand(-maxStep, maxStep));
+        if (step === 0 && Math.random() < 0.3 + M * 0.6) step = Math.random() < 0.5 ? -1 : 1;
+        const centre = nearest(choirCenter(PITCH));
+        if (Math.abs(cur + step - centre) > 3 + M * 3) step = -Math.sign(cur - centre) * Math.max(1, Math.abs(step));
+        cur = Math.max(0, Math.min(scale.length - 1, cur + step));
+        // favour the measured notes: occasionally slide to a heavier-weighted neighbour
+        if (Math.random() < 0.35) {
+          const nb = [cur - 1, cur + 1].filter(i => i >= 0 && i < scale.length);
+          const best = nb.reduce((a, b) => (scale[b].w > scale[a].w ? b : a), cur);
+          if (scale[best].w > scale[cur].w) cur = best;
+        }
+        const len = rand(2.5, 7), amp = rand(0.05, 0.08);
+        sing(t, scale[cur].f, len, rand(-0.3, 0.3), amp);
+        const extra = (Math.random() < VOICES ? 1 : 0) + (Math.random() < VOICES * VOICES ? 1 : 0);
+        for (let i = 0; i < extra; i++) {
+          const h = Math.max(0, Math.min(scale.length - 1, cur + pick([-3, -2, 2, 3])));
+          sing(t + rand(0.2, 1.8), scale[h].f, len * rand(0.7, 1.05), rand(-0.5, 0.5), amp * rand(0.5, 0.8));
+        }
+        return t + len * rand(0.55, 1.05) + rand(0.2, 4.5) * (1.2 - M * 0.5);
+      }, 4);
+      return {
+        set: v => { M = v; },
+        extra: (key, v) => { if (key === 'pitch') PITCH = v; if (key === 'voices') VOICES = v; },
+      };
     },
   },
 ];
@@ -508,12 +621,13 @@ export class Engine {
 
   static level(def, vol) { return Math.pow(vol / 100, 2) * (def.level ?? 1); }
 
-  startLayer(def, vol, param) {
+  startLayer(def, vol, param, extra = {}) {
     if (!this.ctx || this.layers.has(def.id)) return;
     const g = this.ctx.createGain(); g.gain.value = 0; g.connect(this.bus.amb);
     if (def.reverb) { const send = this.ctx.createGain(); send.gain.value = def.reverb; g.connect(send); send.connect(this.verbIn); }
     const k = kit(this);
-    const inst = def.create(k, g, param / 100);
+    const x = Object.fromEntries((def.extra || []).map(e => [e.id, (extra?.[e.id] ?? e.def) / 100]));
+    const inst = def.create(k, g, param / 100, x);
     g.gain.setTargetAtTime(Engine.level(def, vol), this.ctx.currentTime, 0.5);
     this.layers.set(def.id, { def, g, k, inst });
   }
@@ -535,6 +649,7 @@ export class Engine {
     if (L) L.g.gain.setTargetAtTime(Engine.level(L.def, vol), this.ctx.currentTime, 0.1);
   }
   setLayerParam(id, p) { this.layers.get(id)?.inst.set?.(p / 100); }
+  setLayerExtra(id, key, v) { this.layers.get(id)?.inst.extra?.(key, v / 100); }
 
   async loadCustom(file) {
     await this.init();

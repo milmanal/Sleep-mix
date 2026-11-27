@@ -26,7 +26,11 @@ const DEF = {
 };
 let S;
 try { S = { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { S = { ...DEF }; }
-for (const l of LAYERS) S.layers[l.id] = { on: false, vol: l.vol ?? 50, param: l.param?.def ?? 50, ...(S.layers[l.id] || {}) };
+const xDefaults = l => Object.fromEntries((l.extra || []).map(e => [e.id, e.def]));
+for (const l of LAYERS) {
+  S.layers[l.id] = { on: false, vol: l.vol ?? 50, param: l.param?.def ?? 50, ...(S.layers[l.id] || {}) };
+  S.layers[l.id].x = { ...xDefaults(l), ...(S.layers[l.id].x || {}) };
+}
 if (S.layers.custom) S.layers.custom.on = false; // custom file isn't persisted
 if (S.userPresets?.length) { // older "saved mixes" become bundles
   S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
@@ -96,6 +100,7 @@ const ICONS = {
   crystal: '<path d="M4 10h16l-1.5 8a2 2 0 0 1-2 1.7h-9a2 2 0 0 1-2-1.7z"/><path d="M7 6c1.5-1.3 3-1.3 4.5 0s3 1.3 4.5 0"/>',
   gong: '<circle cx="12" cy="13" r="7"/><circle cx="12" cy="13" r="2.5"/><path d="M5 3h14M8 3v3M16 3v3"/>',
   chimes: '<path d="M4 3h16"/><path d="M7 3v9M11 3v13M15 3v7M19 3v11"/><circle cx="7" cy="13.5" r="1"/><circle cx="11" cy="17.5" r="1"/><circle cx="15" cy="11.5" r="1"/><circle cx="19" cy="15.5" r="1"/>',
+  choir: '<path d="M12 3c-3 0-5 2.5-5 6 0 2.6 1.4 4.8 3 5.6V17h4v-2.4c1.6-.8 3-3 3-5.6 0-3.5-2-6-5-6z"/><path d="M10 20h4"/><path d="M19 8c1 .8 1.5 2 1.5 3.3M5 8c-1 .8-1.5 2-1.5 3.3"/>',
   drone: '<path d="M2 12c1.5-4 3-4 4.5 0s3 4 4.5 0 3-4 4.5 0 3 4 4.5 0"/><path d="M2 12h20" opacity=".35"/>',
   rain: '<path d="M7 15a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 8a3.5 3.5 0 0 1 .5 7H7z"/><path d="M8 18l-1 2.5M12 18l-1 2.5M16 18l-1 2.5"/>',
   thunder: '<path d="M7 14a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 .5 7"/><path d="M12.5 11l-2.5 4.5h4L11.5 20"/>',
@@ -126,6 +131,7 @@ function renderLayers() {
       </button>
       <label class="mini"><span>Volume</span><input type="range" min="0" max="100" value="${st.vol}" data-k="vol"><output>${st.vol}</output></label>
       ${l.param ? `<label class="mini"><span>${esc(l.param.label)}</span><input type="range" min="0" max="100" value="${st.param}" data-k="param"><output>${esc(l.param.fmt ? l.param.fmt(st.param) : st.param)}</output></label>` : ''}
+      ${(l.extra || []).map(e => `<label class="mini"><span>${esc(e.label)}</span><input type="range" min="0" max="100" value="${st.x[e.id]}" data-k="x.${e.id}"><output>${esc(e.fmt ? e.fmt(st.x[e.id]) : st.x[e.id])}</output></label>`).join('')}
     </div>`;
   }).join('')).join('');
 }
@@ -141,6 +147,10 @@ function updateTile(id) {
     inp.value = st[k];
     inp.nextElementSibling.textContent = k === 'param' && def.param.fmt ? def.param.fmt(st[k]) : st[k];
   }
+  for (const e of def.extra || []) {
+    const inp = el.querySelector(`input[data-k="x.${e.id}"]`); if (!inp) continue;
+    inp.value = st.x[e.id]; inp.nextElementSibling.textContent = e.fmt ? e.fmt(st.x[e.id]) : st.x[e.id];
+  }
 }
 
 $('#layers').addEventListener('click', async e => {
@@ -154,13 +164,19 @@ async function toggleLayer(id) {
   if (def.custom && !engine.customBuffer) { $('#customFile').click(); return; }
   st.on = !st.on; save(); updateTile(id);
   if (st.on) {
-    if (!ambPlaying) await startAmbience(); else engine.startLayer(def, st.vol, st.param);
+    if (!ambPlaying) await startAmbience(); else engine.startLayer(def, st.vol, st.param, st.x);
   } else engine.stopLayer(id);
   renderPlayState(); renderFavLayers();
 }
 $('#layers').addEventListener('input', e => {
   const inp = e.target.closest('input[data-k]'); if (!inp) return;
   const id = inp.closest('.layer').dataset.id, def = LAYERS.find(l => l.id === id), k = inp.dataset.k, v = +inp.value;
+  if (k.startsWith('x.')) {
+    const key = k.slice(2), e = def.extra.find(x => x.id === key);
+    S.layers[id].x[key] = v; save();
+    inp.nextElementSibling.textContent = e.fmt ? e.fmt(v) : v;
+    engine.setLayerExtra(id, key, v); return;
+  }
   S.layers[id][k] = v; save();
   inp.nextElementSibling.textContent = k === 'param' && def.param.fmt ? def.param.fmt(v) : v;
   if (k === 'vol') engine.setLayerVol(id, v); else engine.setLayerParam(id, v);
@@ -183,15 +199,15 @@ $('#customFile').addEventListener('change', async e => {
 async function startAmbience() {
   await ensureAudio();
   ambPlaying = true;
-  for (const l of LAYERS) { const st = S.layers[l.id]; if (st.on && (!l.custom || engine.customBuffer)) engine.startLayer(l, st.vol, st.param); }
+  for (const l of LAYERS) { const st = S.layers[l.id]; if (st.on && (!l.custom || engine.customBuffer)) engine.startLayer(l, st.vol, st.param, st.x); }
   renderPlayState();
 }
 function stopAmbience() { ambPlaying = false; engine.stopAll(); renderPlayState(); }
 
 // ---------------- Presets ----------------
 const PRESETS = [
-  { name: 'Deep meditation', layers: { drone: [65, 70] } },
-  { name: 'Sound bath', layers: { drone: [45, 60], bowls: [50, 35], crystal: [35, 35], gong: [35, 30], chimes: [20, 30] } },
+  { name: 'Deep meditation', layers: { drone: [65, 70, { evolve: 50 }], choir: [45, 40, { pitch: 72, voices: 50 }] } },
+  { name: 'Sound bath', layers: { drone: [45, 60, { evolve: 40 }], bowls: [50, 35], crystal: [35, 35], gong: [35, 30], chimes: [20, 30] } },
   { name: 'Bowls & ocean', layers: { bowls: [55, 35], crystal: [35, 30], ocean: [45, 60] } },
   { name: 'Rainy night', layers: { rain: [70, 55], thunder: [40, 35], brown: [30, 35] } },
   { name: 'Ocean drift', layers: { ocean: [75, 55], wind: [25, 30] } },
@@ -209,11 +225,15 @@ async function applyPreset(p) {
   for (const l of LAYERS) {
     const st = S.layers[l.id], want = p.layers[l.id];
     const wasOn = st.on;
-    if (want) { st.on = !(l.custom && !engine.customBuffer); st.vol = want[0]; st.param = want[1]; } else st.on = false;
+    const oldX = { ...st.x };
+    if (want) { st.on = !(l.custom && !engine.customBuffer); st.vol = want[0]; st.param = want[1]; st.x = { ...xDefaults(l), ...(want[2] || {}) }; } else st.on = false;
     if (ambPlaying) {
       if (wasOn && !st.on) engine.stopLayer(l.id);
-      else if (!wasOn && st.on) engine.startLayer(l, st.vol, st.param);
-      else if (st.on) { engine.setLayerVol(l.id, st.vol); engine.setLayerParam(l.id, st.param); }
+      else if (!wasOn && st.on) engine.startLayer(l, st.vol, st.param, st.x);
+      else if (st.on) {
+        engine.setLayerVol(l.id, st.vol); engine.setLayerParam(l.id, st.param);
+        for (const [key, v] of Object.entries(st.x)) if (oldX[key] !== v) engine.setLayerExtra(l.id, key, v);
+      }
     }
     updateTile(l.id);
   }
@@ -1016,7 +1036,7 @@ $('#saveBundle').addEventListener('click', openBundleDialog);
 $('#bundleDlg').addEventListener('close', () => {
   if ($('#bundleDlg').returnValue !== 'ok') return;
   const layers = {};
-  for (const [id, st] of Object.entries(S.layers)) if (st.on && id !== 'custom') layers[id] = [st.vol, st.param];
+  for (const [id, st] of Object.entries(S.layers)) if (st.on && id !== 'custom') layers[id] = [st.vol, st.param, { ...st.x }];
   const bn = {
     name: ($('#bundleName').value.trim() || `My bundle ${S.bundles.length + 1}`).slice(0, 40),
     layers,
