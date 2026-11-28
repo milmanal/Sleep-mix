@@ -1,5 +1,5 @@
 import { Engine, LAYERS, createMusicChain } from './ambience.js';
-import { CHOIR_SOURCES, DEFAULT_CHOIR, SCALES, KEYS, midiName, midiHz, choirNotes, preloadChoir, detectPitch } from './choir.js';
+import { CHOIR_SOURCES, DEFAULT_CHOIR, SCALES, KEYS, midiName, midiHz, choirNotes, preloadChoir, detectPitch, isSampled } from './choir.js';
 import { SpotifyClient } from './spotify.js';
 import { searchPodcasts, episodesFor, resolveUrl } from './podcasts.js';
 
@@ -38,7 +38,8 @@ if (S.userPresets?.length) { // older "saved mixes" become bundles
   S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
   S.userPresets = [];
 }
-if (S.choirV !== 3) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 3; } // choir rebuilt (samples + editor)
+if (S.choirV === 3 && S.layers.choir.cfg.source === 'musyng-aahs') { S.layers.choir.cfg.source = 'eleven'; S.choirV = 4; } // new default voice
+if (S.choirV !== 3 && S.choirV !== 4) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 4; } // choir rebuilt (samples + editor)
 const save = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }, 300);
 
 const POS_KEY = 'sleepmix.positions';
@@ -1033,7 +1034,7 @@ function renderChoirNotes() {
 function openChoirEditor() {
   renderChoirEditor();
   $('#choirDlg').showModal();
-  if (engine.ready && CHOIR_SOURCES[choirCfg().source]?.set) preloadChoir(engine.ctx, choirCfg(), (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
+  if (engine.ready && isSampled(choirCfg().source)) preloadChoir(engine.ctx, choirCfg(), (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
   if (choirCfg().source === 'custom') chStatus(engine.choirVoice ? `Using “${choirCfg().customName || 'your clip'}”` : choirCfg().url ? 'Press Load to fetch your link again.' : 'Upload a clip or paste a link.');
 }
 $('#chBody').addEventListener('input', e => {
@@ -1059,7 +1060,7 @@ $('#chBody').addEventListener('change', async e => {
   const t = e.target, c = choirCfg();
   if (t.name === 'chsrc') {
     c.source = t.value; choirChanged(); renderChoirEditor();
-    if (CHOIR_SOURCES[c.source]?.set) { await ensureAudio(); preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`)); }
+    if (isSampled(c.source)) { await ensureAudio(); preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`)); }
     else if (c.source === 'custom') chStatus(engine.choirVoice ? `Using “${c.customName || 'your clip'}”` : 'Upload a clip or paste a link.');
     else chStatus('Synthesized voices, nothing to download.');
     return;
@@ -1077,7 +1078,7 @@ $('#chBody').addEventListener('change', async e => {
     t.value = ''; return;
   } else return;
   choirChanged();
-  if (CHOIR_SOURCES[c.source]?.set && engine.ready) preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
+  if (isSampled(c.source) && engine.ready) preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
 });
 $('#chBody').addEventListener('click', async e => {
   const st = e.target.closest('[data-step]');
@@ -1117,7 +1118,7 @@ $('#chPreview').addEventListener('click', async () => {
   if (!S.layers.choir.on) await toggleLayer('choir');
   else if (!ambPlaying) await startAmbience();
   const c = choirCfg();
-  if (CHOIR_SOURCES[c.source]?.set) await preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
+  if (isSampled(c.source)) await preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
   engine.previewLayer('choir');
 });
 $('#chReset').addEventListener('click', () => {

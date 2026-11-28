@@ -38,4 +38,4 @@ Local: `python3 -m http.server` → <http://localhost:8000> (add `http://127.0.0
 
 ## Credits
 
-Choir voices are streamed from [midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts): Musyng Kite and FatBoy soundfonts (CC BY-SA 3.0) and FluidR3 (CC BY 3.0). Everything else is synthesized in the browser.
+The default choir voice (`samples/choir/`) was generated with ElevenLabs sound effects for this app, then cut to its steadiest parts and pitch-measured. Other choir voices are streamed from [midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts): Musyng Kite and FatBoy soundfonts (CC BY-SA 3.0) and FluidR3 (CC BY 3.0). Everything else is synthesized in the browser.

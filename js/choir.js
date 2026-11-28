@@ -11,7 +11,17 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // ---------- Voices ----------
 const SF = 'https://gleitz.github.io/midi-js-soundfonts';
 export const CHOIR_SOURCES = {
-  'musyng-aahs': { label: 'Choir “aah” (Musyng Kite)', set: 'MusyngKite', inst: 'choir_aahs', credit: 'Musyng Kite soundfont, CC BY-SA 3.0', hint: 'Closest to the reference' },
+  // Generated with ElevenLabs sound effects for this app, then cut to their steadiest part and measured.
+  'eleven': {
+    label: 'Generated choir (ElevenLabs)', hint: 'Made for this app', credit: 'Generated with ElevenLabs', gain: 0.25,
+    clips: [
+      { file: 'samples/choir/el-Ds3.mp3', hz: 155.5 },
+      { file: 'samples/choir/el-G3.mp3', hz: 194.5 },
+      { file: 'samples/choir/el-As3.mp3', hz: 234.5 },
+      { file: 'samples/choir/el-Cs4.mp3', hz: 274.5 },
+    ],
+  },
+  'musyng-aahs': { label: 'Choir “aah” (Musyng Kite)', set: 'MusyngKite', inst: 'choir_aahs', credit: 'Musyng Kite soundfont, CC BY-SA 3.0', hint: 'Recorded choir, warm' },
   'fatboy-oohs': { label: 'Voices “ooh” (FatBoy)', set: 'FatBoy', inst: 'voice_oohs', credit: 'FatBoy soundfont, CC BY-SA 3.0', hint: 'Soft, rounder' },
   'fluid-oohs': { label: 'Voices “ooh” (FluidR3)', set: 'FluidR3_GM', inst: 'voice_oohs', credit: 'FluidR3 soundfont, CC BY 3.0', hint: 'Pure, airy' },
   'fluid-aahs': { label: 'Choir “aah” (FluidR3)', set: 'FluidR3_GM', inst: 'choir_aahs', credit: 'FluidR3 soundfont, CC BY 3.0', hint: 'Bright' },
@@ -44,8 +54,26 @@ export function loadNote(ctx, source, midi) {
   return cache.get(key);
 }
 const ready = new Map(); // resolved buffers, for synchronous use while scheduling
+const clipCache = new Map();
+function loadClip(ctx, file) {
+  if (!clipCache.has(file)) {
+    const p = fetch(file).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }).then(b => ctx.decodeAudioData(b));
+    p.catch(() => clipCache.delete(file));
+    clipCache.set(file, p);
+  }
+  return clipCache.get(file);
+}
+export const isSampled = source => !!(CHOIR_SOURCES[source]?.set || CHOIR_SOURCES[source]?.clips);
 export async function preloadChoir(ctx, cfg, onProgress) {
-  if (!CHOIR_SOURCES[cfg.source]?.set) return;
+  const src = CHOIR_SOURCES[cfg.source];
+  if (src?.clips) {
+    let done = 0; onProgress?.(0, src.clips.length);
+    await Promise.all(src.clips.map(c => loadClip(ctx, c.file)
+      .then(b => { ready.set(c.file, b); }).catch(() => {})
+      .finally(() => onProgress?.(++done, src.clips.length))));
+    return;
+  }
+  if (!src?.set) return;
   const notes = [...new Set(choirNotes(cfg).map(n => Math.round(hzMidi(n.f))))];
   let done = 0;
   onProgress?.(0, notes.length);
@@ -104,7 +132,7 @@ export function choirNotes(cfg) {
 }
 
 export const DEFAULT_CHOIR = {
-  source: 'musyng-aahs', url: '', customName: '',
+  source: 'eleven', url: '', customName: '',
   key: 9, scale: 'measured', tuning: 'just', off: [], low: 57, high: 66,
   phraseMin: 2.5, phraseMax: 7, gapMin: 0.2, gapMax: 4.5, harmony: 0.5, harmonyMax: 2,
   ensemble: 2, detune: 10, vibDepth: 8, vibRate: 5, attack: 1.6, release: 2.6,
@@ -144,9 +172,15 @@ export const CHOIR_LAYER = {
     // One sung note: an envelope around 1-4 "singers", each made of overlapping copies of a sample.
     const singSample = (t, f, len, pan, amp) => {
       let buf, rate, steady;
+      const clips = CHOIR_SOURCES[cfg.source]?.clips;
       if (cfg.source === 'custom') {
         const v = custom(); if (!v) return false;
         buf = v.buffer; rate = f / v.root; steady = [buf.duration * 0.12, buf.duration * 0.88];
+      } else if (clips) {
+        // the recorded clip nearest in pitch, so the shift (and its "chipmunk" colour) stays small
+        const c = clips.reduce((a, b) => (Math.abs(Math.log(f / b.hz)) < Math.abs(Math.log(f / a.hz)) ? b : a));
+        buf = ready.get(c.file); if (!buf) return false;
+        rate = f / c.hz; steady = [0.08, buf.duration - 0.08];
       } else {
         const m = Math.round(hzMidi(f));
         buf = ready.get(`${cfg.source}:${m}`); if (!buf) return false;
@@ -180,7 +214,7 @@ export const CHOIR_LAYER = {
           ct += segLen - xf;
         }
       }
-      envelope(g, t, len, amp);
+      envelope(g, t, len, amp * (CHOIR_SOURCES[cfg.source]?.gain ?? 1));
       setTimeout(() => nodes.forEach(n => { try { n.disconnect(); } catch {} }), (end - ctx.currentTime + 1) * 1000);
       return true;
     };
