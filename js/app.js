@@ -38,9 +38,9 @@ if (S.userPresets?.length) { // older "saved mixes" become bundles
   S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
   S.userPresets = [];
 }
-if ((S.choirV === 3 || S.choirV === 4) && ['musyng-aahs', 'eleven'].includes(S.layers.choir.cfg.source)) S.layers.choir.cfg.source = 'eleven-voice'; // new default voice
-if (S.choirV === 3 || S.choirV === 4) S.choirV = 5;
-if (S.choirV !== 5) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 5; } // choir rebuilt (samples + editor)
+if ([3, 4, 5].includes(S.choirV) && ['musyng-aahs', 'eleven', 'eleven-voice'].includes(S.layers.choir.cfg.source)) S.layers.choir.cfg.source = 'eleven-long'; // new default voice
+if ([3, 4, 5].includes(S.choirV)) S.choirV = 6;
+if (S.choirV !== 6) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 6; } // choir rebuilt (samples + editor)
 const save = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }, 300);
 
 const POS_KEY = 'sleepmix.positions';

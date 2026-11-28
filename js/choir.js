@@ -11,10 +11,22 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // ---------- Voices ----------
 const SF = 'https://gleitz.github.io/midi-js-soundfonts';
 export const CHOIR_SOURCES = {
+  // Long soft "aah" notes (6-20 s, two of them seamless loops), generated with ElevenLabs for this app.
+  // Notes sit where the reference voice sings (A#3-D#4); tone within 7-11 dB of it.
+  'eleven-long': {
+    label: 'Soft voice, long notes (ElevenLabs)', hint: 'Natural long held notes', credit: 'Generated with ElevenLabs', gain: 0.17,
+    clips: [
+      { file: 'samples/voice2/aah-As3.mp3', hz: 228.8, loop: true },
+      { file: 'samples/voice2/aah-B3.mp3', hz: 244.4 },
+      { file: 'samples/voice2/aah-Cs4.mp3', hz: 270.0, loop: true },
+      { file: 'samples/voice2/aah-D4.mp3', hz: 288.1 },
+      { file: 'samples/voice2/aah-Ds4.mp3', hz: 305.0 },
+    ],
+  },
   // Soft single-voice "aah", generated with ElevenLabs sound effects for this app; the steadiest part of
   // each clip, pitch-measured. Closest of everything tried to the reference voice (6-11 dB tone difference).
   'eleven-voice': {
-    label: 'Soft voice (ElevenLabs)', hint: 'Gentle, breathy, like the reference', credit: 'Generated with ElevenLabs', gain: 0.25,
+    label: 'Soft voice, short notes (ElevenLabs)', hint: 'Gentle, breathy', credit: 'Generated with ElevenLabs', gain: 0.25,
     clips: [
       { file: 'samples/voice/aah-G3.mp3', hz: 190.6 },
       { file: 'samples/voice/aah-C4.mp3', hz: 261.9 },
@@ -143,9 +155,9 @@ export function choirNotes(cfg) {
 }
 
 export const DEFAULT_CHOIR = {
-  source: 'eleven-voice', url: '', customName: '',
+  source: 'eleven-long', url: '', customName: '',
   key: 9, scale: 'measured', tuning: 'just', off: [], low: 57, high: 66,
-  phraseMin: 2.5, phraseMax: 7, gapMin: 0.2, gapMax: 4.5, harmony: 0.5, harmonyMax: 2,
+  phraseMin: 3, phraseMax: 10, gapMin: 0.2, gapMax: 4.5, harmony: 0.5, harmonyMax: 2,
   ensemble: 1, detune: 10, vibDepth: 8, vibRate: 5, attack: 1.6, release: 2.6,
   bright: 1800, breath: 0.05, reverb: 1, width: 0.35,
 };
@@ -182,7 +194,7 @@ export const CHOIR_LAYER = {
 
     // One sung note: an envelope around 1-4 "singers", each made of overlapping copies of a sample.
     const singSample = (t, f, len, pan, amp) => {
-      let buf, rate, steady;
+      let buf, rate, steady, loopClip = false;
       const clips = CHOIR_SOURCES[cfg.source]?.clips;
       if (cfg.source === 'custom') {
         const v = custom(); if (!v) return false;
@@ -192,6 +204,7 @@ export const CHOIR_LAYER = {
         const c = clips.reduce((a, b) => (Math.abs(Math.log(f / b.hz)) < Math.abs(Math.log(f / a.hz)) ? b : a));
         buf = ready.get(c.file); if (!buf) return false;
         rate = f / c.hz; steady = [0.08, buf.duration - 0.08];
+        if (c.loop) loopClip = true;
       } else {
         const m = Math.round(hzMidi(f));
         buf = ready.get(`${cfg.source}:${m}`); if (!buf) return false;
@@ -211,6 +224,12 @@ export const CHOIR_LAYER = {
         const vg = k.gain(0); vib.connect(vg);
         vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(cfg.vibDepth, t + cfg.attack + 0.6);
         vib.start(t); vib.stop(end); nodes.push(vib, vg);
+        if (loopClip) { // seamless loop: one continuous source, started at a random point
+          const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.loop = true;
+          if (src.detune) { src.detune.value = det; vg.connect(src.detune); }
+          src.connect(sg); src.start(t, rand(0, buf.duration)); src.stop(end); nodes.push(src);
+          continue;
+        }
         // overlapping copies of the steady part, cross-faded
         let ct = t + rand(0, 0.08) * (s > 0 ? 1 : 0);
         while (ct < end) {
