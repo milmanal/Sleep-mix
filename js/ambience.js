@@ -1,3 +1,4 @@
+import { CHOIR_LAYER } from './choir.js';
 // Sleep Mix — procedural ambience engine (Web Audio API, no audio files needed)
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -126,7 +127,6 @@ function noiseLayer(id, name, type, level, vol) {
 const ROOT = 110;
 const SCALE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]; // A major pentatonic: A B C# E F#
 const pick = a => a[Math.floor(Math.random() * a.length)];
-const choirCenter = v => 130 * Math.pow(2, v * 2.2); // Pitch slider -> centre of the melody (Hz); 0.45 ~ B3/C4
 const NOTE_NAMES = 'A A# B C C# D D# E F F# G G#'.split(' ');
 const noteName = f => { const n = Math.round(12 * Math.log2(f / 55)); return NOTE_NAMES[((n % 12) + 12) % 12] + (1 + Math.floor((n + 9) / 12)); };
 const note = (octave = 1) => ROOT * pick(SCALE) * octave;
@@ -312,93 +312,7 @@ const MEDITATION = [
       return { set, extra: (key, v) => { if (key === 'evolve') E = v; } };
     },
   },
-  {
-    // Distant "aah" choir. Measured in the reference: sung notes B3, C#4, D4 (~250-290 Hz) in the
-    // drone's key; a dark vowel (fundamental strongest, h2-h3 5-13 dB down, h4-h6 ~20 dB down, almost
-    // nothing above ~1.8 kHz); phrases of 2-7 s, often 2-3 notes together; ~27 dB below the drone.
-    // Each note is an ensemble of 4 slightly detuned voices with their own vibrato, which is what
-    // makes it read as a choir rather than a single tone.
-    id: 'choir', name: 'Distant choir', level: 4.2, vol: 45, group: 'meditation', reverb: 1,
-    param: { label: 'Movement', def: 40, fmt: v => (v < 25 ? 'Still' : v < 55 ? 'Gentle' : v < 80 ? 'Flowing' : 'Wide') },
-    extra: [
-      { id: 'pitch', label: 'Pitch', def: 45, fmt: v => noteName(choirCenter(v / 100)) },
-      { id: 'voices', label: 'Voices', def: 50, fmt: v => (v < 25 ? 'Solo' : v < 70 ? '1–2' : '2–3') },
-    ],
-    create(k, out, p, x) {
-      let M = p, PITCH = x.pitch ?? 0.45, VOICES = x.voices ?? 0.5;
-      const ctx = k.ctx;
-      // shared vowel filter: "aah" resonances, then a steep roll-off above ~1.8 kHz (distance)
-      const bus = k.gain(1), hp = k.filter('highpass', 120, 0.5);
-      // fitted to the reference voice's overtone levels (B3 and C#4 notes), ~4 dB average error
-      const f1 = k.filter('peaking', 620, 0.8); f1.gain.value = 4;
-      const f2 = k.filter('peaking', 1350, 2.5); f2.gain.value = 5;
-      const dip = k.filter('peaking', 1050, 1); dip.gain.value = -8;
-      const lp1 = k.filter('lowpass', 1000, 0.7), lp2 = k.filter('lowpass', 1300, 0.7);
-      k.chain(bus, hp, f1, dip, f2, lp1, lp2, out);
-      const SC = [1, 9 / 8, 5 / 4, 4 / 3, 3 / 2, 5 / 3];   // A B C# D E F#
-      const W = [2, 3.5, 4, 2.5, 2, 1.5];                 // C#, B, D most common, as measured
-      const scale = [];
-      for (const base of [110, 220, 440]) SC.forEach((r, i) => { if (base * r > 180 && base * r < 600) scale.push({ f: base * r, w: W[i] }); });
-      const nearest = f => scale.reduce((bi, n, i) => (Math.abs(Math.log(n.f / f)) < Math.abs(Math.log(scale[bi].f / f)) ? i : bi), 0);
-      let cur = nearest(choirCenter(PITCH));
-
-      const sing = (t, f, len, pan, amp) => {
-        const atk = rand(1.2, 2.4), rel = rand(2, 3.2), end = t + len + 0.1;
-        const g = k.gain(0), pn = k.pan(pan), nodes = [g, pn];
-        k.chain(g, pn, bus);
-        for (let v = 0; v < 4; v++) {
-          const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
-          o.detune.value = rand(-14, 14);
-          const og = k.gain(0.25), vp = k.pan(rand(-0.35, 0.35));
-          k.chain(o, og, vp, g);
-          // each singer: own vibrato (sets in after the attack) and slow drift
-          const vib = ctx.createOscillator(); vib.frequency.value = rand(4.6, 5.8);
-          const vg = k.gain(0); vib.connect(vg); vg.connect(o.detune);
-          vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(rand(8, 16), t + atk + rand(0.3, 1));
-          const dr = ctx.createOscillator(); dr.frequency.value = rand(0.2, 0.5);
-          const dg = k.gain(rand(6, 12)); dr.connect(dg); dg.connect(o.detune);
-          [o, vib, dr].forEach(n => { n.start(t); n.stop(end); });
-          nodes.push(o, og, vp, vib, vg, dr, dg);
-          if (v === 3) o.onended = () => nodes.forEach(n => { try { n.disconnect(); } catch {} });
-        }
-        // breath: a little noise through the same vowel
-        const br = ctx.createBufferSource(); br.buffer = k.e.noise.pink;
-        const bf = k.filter('bandpass', 900, 0.8), bg = k.gain(0.06);
-        k.chain(br, bf, bg, g); br.start(t, Math.random() * 5); br.stop(end); nodes.push(br, bf, bg);
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(amp, t + atk);
-        g.gain.setValueAtTime(amp, t + Math.max(atk, len - rel));
-        g.gain.linearRampToValueAtTime(0, t + len);
-      };
-
-      k.every(t => {
-        // melodic step: Movement sets how far the line wanders; it is pulled back toward Pitch
-        const maxStep = 1 + Math.round(M * 3);
-        let step = Math.round(rand(-maxStep, maxStep));
-        if (step === 0 && Math.random() < 0.3 + M * 0.6) step = Math.random() < 0.5 ? -1 : 1;
-        const centre = nearest(choirCenter(PITCH));
-        if (Math.abs(cur + step - centre) > 2 + M * 3) step = -Math.sign(cur - centre) * Math.max(1, Math.abs(step));
-        cur = Math.max(0, Math.min(scale.length - 1, cur + step));
-        if (Math.random() < 0.35) { // lean toward the notes the reference uses most
-          const nb = [cur - 1, cur + 1].filter(i => i >= 0 && i < scale.length);
-          const best = nb.reduce((a, b) => (scale[b].w > scale[a].w ? b : a), cur);
-          if (scale[best].w > scale[cur].w) cur = best;
-        }
-        const len = rand(2.5, 7), amp = rand(0.07, 0.1);
-        sing(t, scale[cur].f, len, rand(-0.15, 0.15), amp);
-        const extra = (Math.random() < VOICES ? 1 : 0) + (Math.random() < VOICES * VOICES ? 1 : 0);
-        for (let i = 0; i < extra; i++) {
-          const h = Math.max(0, Math.min(scale.length - 1, cur + (Math.random() < 0.5 ? -1 : 1) * pick([2, 3])));
-          sing(t + rand(0.2, 1.8), scale[h].f, len * rand(0.7, 1.05), rand(-0.3, 0.3), amp * rand(0.5, 0.8));
-        }
-        return t + len * rand(0.55, 1.05) + rand(0.2, 4.5) * (1.2 - M * 0.5);
-      }, 4);
-      return {
-        set: v => { M = v; },
-        extra: (key, v) => { if (key === 'pitch') PITCH = v; if (key === 'voices') VOICES = v; },
-      };
-    },
-  },
+  CHOIR_LAYER,
 ];
 
 export const LAYERS = [
@@ -627,16 +541,19 @@ export class Engine {
 
   static level(def, vol) { return Math.pow(vol / 100, 2) * (def.level ?? 1); }
 
-  startLayer(def, vol, param, extra = {}) {
+  startLayer(def, vol, param, extra = {}, cfg) {
     if (!this.ctx || this.layers.has(def.id)) return;
     const g = this.ctx.createGain(); g.gain.value = 0; g.connect(this.bus.amb);
-    if (def.reverb) { const send = this.ctx.createGain(); send.gain.value = def.reverb; g.connect(send); send.connect(this.verbIn); }
+    let send = null;
+    if (def.reverb) { send = this.ctx.createGain(); send.gain.value = def.reverb; g.connect(send); send.connect(this.verbIn); }
     const k = kit(this);
     const x = Object.fromEntries((def.extra || []).map(e => [e.id, (extra?.[e.id] ?? e.def) / 100]));
-    const inst = def.create(k, g, param / 100, x);
+    const inst = def.create(k, g, param / 100, x, cfg, { send });
     g.gain.setTargetAtTime(Engine.level(def, vol), this.ctx.currentTime, 0.5);
-    this.layers.set(def.id, { def, g, k, inst });
+    this.layers.set(def.id, { def, g, k, inst, send });
   }
+  setLayerConfig(id, cfg) { this.layers.get(id)?.inst.config?.(cfg); }
+  previewLayer(id) { this.layers.get(id)?.inst.preview?.(); }
 
   stopLayer(id) {
     const L = this.layers.get(id);

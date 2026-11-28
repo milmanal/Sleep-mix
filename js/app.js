@@ -1,4 +1,5 @@
 import { Engine, LAYERS, createMusicChain } from './ambience.js';
+import { CHOIR_SOURCES, DEFAULT_CHOIR, SCALES, KEYS, midiName, midiHz, choirNotes, preloadChoir, detectPitch } from './choir.js';
 import { SpotifyClient } from './spotify.js';
 import { searchPodcasts, episodesFor, resolveUrl } from './podcasts.js';
 
@@ -31,12 +32,13 @@ for (const l of LAYERS) {
   S.layers[l.id] = { on: false, vol: l.vol ?? 50, param: l.param?.def ?? 50, ...(S.layers[l.id] || {}) };
   S.layers[l.id].x = { ...xDefaults(l), ...(S.layers[l.id].x || {}) };
 }
+S.layers.choir.cfg = { ...DEFAULT_CHOIR, ...(S.layers.choir.cfg || {}) };
 if (S.layers.custom) S.layers.custom.on = false; // custom file isn't persisted
 if (S.userPresets?.length) { // older "saved mixes" become bundles
   S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
   S.userPresets = [];
 }
-if (S.choirV !== 2 && S.layers.choir) { S.layers.choir.x = { ...S.layers.choir.x, pitch: 45 }; S.choirV = 2; } // pitch scale changed
+if (S.choirV !== 3) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 3; } // choir rebuilt (samples + editor)
 const save = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }, 300);
 
 const POS_KEY = 'sleepmix.positions';
@@ -132,6 +134,7 @@ function renderLayers() {
       </button>
       <label class="mini"><span>Volume</span><input type="range" min="0" max="100" value="${st.vol}" data-k="vol"><output>${st.vol}</output></label>
       ${l.param ? `<label class="mini"><span>${esc(l.param.label)}</span><input type="range" min="0" max="100" value="${st.param}" data-k="param"><output>${esc(l.param.fmt ? l.param.fmt(st.param) : st.param)}</output></label>` : ''}
+      ${l.editor ? `<button class="btn sm edit-layer" data-edit><span>Edit choir…</span><span class="muted" data-src-label>${esc(CHOIR_SOURCES[st.cfg?.source]?.label || '')}</span></button>` : ''}
       ${(l.extra || []).map(e => `<label class="mini"><span>${esc(e.label)}</span><input type="range" min="0" max="100" value="${st.x[e.id]}" data-k="x.${e.id}"><output>${esc(e.fmt ? e.fmt(st.x[e.id]) : st.x[e.id])}</output></label>`).join('')}
     </div>`;
   }).join('')).join('');
@@ -155,6 +158,7 @@ function updateTile(id) {
 }
 
 $('#layers').addEventListener('click', async e => {
+  if (e.target.closest('[data-edit]')) { openChoirEditor(); return; }
   const star = e.target.closest('[data-star]');
   if (star) { toggleFavLayer(star.closest('.layer').dataset.id); return; }
   const btn = e.target.closest('.layer-toggle'); if (!btn) return;
@@ -165,7 +169,7 @@ async function toggleLayer(id) {
   if (def.custom && !engine.customBuffer) { $('#customFile').click(); return; }
   st.on = !st.on; save(); updateTile(id);
   if (st.on) {
-    if (!ambPlaying) await startAmbience(); else engine.startLayer(def, st.vol, st.param, st.x);
+    if (!ambPlaying) await startAmbience(); else engine.startLayer(def, st.vol, st.param, st.x, st.cfg);
   } else engine.stopLayer(id);
   renderPlayState(); renderFavLayers();
 }
@@ -199,15 +203,16 @@ $('#customFile').addEventListener('change', async e => {
 
 async function startAmbience() {
   await ensureAudio();
+  if (S.layers.choir.on) { await restoreChoirLink(); preloadChoir(engine.ctx, choirCfg()); }
   ambPlaying = true;
-  for (const l of LAYERS) { const st = S.layers[l.id]; if (st.on && (!l.custom || engine.customBuffer)) engine.startLayer(l, st.vol, st.param, st.x); }
+  for (const l of LAYERS) { const st = S.layers[l.id]; if (st.on && (!l.custom || engine.customBuffer)) engine.startLayer(l, st.vol, st.param, st.x, st.cfg); }
   renderPlayState();
 }
 function stopAmbience() { ambPlaying = false; engine.stopAll(); renderPlayState(); }
 
 // ---------------- Presets ----------------
 const PRESETS = [
-  { name: 'Deep meditation', layers: { drone: [65, 70, { evolve: 50 }], choir: [45, 40, { pitch: 45, voices: 50 }] } },
+  { name: 'Deep meditation', layers: { drone: [65, 70, { evolve: 50 }], choir: [45, 40] } },
   { name: 'Sound bath', layers: { drone: [45, 60, { evolve: 40 }], bowls: [50, 35], crystal: [35, 35], gong: [35, 30], chimes: [20, 30] } },
   { name: 'Bowls & ocean', layers: { bowls: [55, 35], crystal: [35, 30], ocean: [45, 60] } },
   { name: 'Rainy night', layers: { rain: [70, 55], thunder: [40, 35], brown: [30, 35] } },
@@ -227,13 +232,18 @@ async function applyPreset(p) {
     const st = S.layers[l.id], want = p.layers[l.id];
     const wasOn = st.on;
     const oldX = { ...st.x };
-    if (want) { st.on = !(l.custom && !engine.customBuffer); st.vol = want[0]; st.param = want[1]; st.x = { ...xDefaults(l), ...(want[2] || {}) }; } else st.on = false;
+    const oldCfg = st.cfg;
+    if (want) {
+      st.on = !(l.custom && !engine.customBuffer); st.vol = want[0]; st.param = want[1]; st.x = { ...xDefaults(l), ...(want[2] || {}) };
+      if (want[3]) st.cfg = { ...DEFAULT_CHOIR, ...want[3] };
+    } else st.on = false;
     if (ambPlaying) {
       if (wasOn && !st.on) engine.stopLayer(l.id);
-      else if (!wasOn && st.on) engine.startLayer(l, st.vol, st.param, st.x);
+      else if (!wasOn && st.on) engine.startLayer(l, st.vol, st.param, st.x, st.cfg);
       else if (st.on) {
         engine.setLayerVol(l.id, st.vol); engine.setLayerParam(l.id, st.param);
         for (const [key, v] of Object.entries(st.x)) if (oldX[key] !== v) engine.setLayerExtra(l.id, key, v);
+        if (st.cfg && st.cfg !== oldCfg) engine.setLayerConfig(l.id, st.cfg);
       }
     }
     updateTile(l.id);
@@ -931,6 +941,191 @@ $('#podEpisodes').addEventListener('click', e => {
 $('#podBack').addEventListener('click', () => { if (shows.length) renderShows(shows); else renderShows(S.shows, 'Recent'); });
 
 
+
+// ---------------- Choir editor ----------------
+const CH_SLIDERS = {
+  melody: [
+    ['phraseMin', 'Shortest phrase', 1, 12, 0.5, v => `${v} s`],
+    ['phraseMax', 'Longest phrase', 1, 15, 0.5, v => `${v} s`],
+    ['gapMin', 'Shortest gap', 0, 8, 0.1, v => `${v} s`],
+    ['gapMax', 'Longest gap', 0, 12, 0.1, v => `${v} s`],
+    ['harmony', 'Harmony', 0, 1, 0.05, v => (v < 0.05 ? 'None' : `${Math.round(v * 100)}%`)],
+    ['harmonyMax', 'Max extra voices', 0, 3, 1, v => v],
+  ],
+  sound: [
+    ['ensemble', 'Singers per note', 1, 4, 1, v => v],
+    ['detune', 'Detune', 0, 30, 1, v => `${v} cents`],
+    ['vibDepth', 'Vibrato depth', 0, 30, 1, v => `${v} cents`],
+    ['vibRate', 'Vibrato speed', 3, 7, 0.1, v => `${v} Hz`],
+    ['attack', 'Fade in', 0.2, 5, 0.1, v => `${v} s`],
+    ['release', 'Fade out', 0.5, 6, 0.1, v => `${v} s`],
+    ['bright', 'Distance', 500, 8000, 50, v => (v < 1200 ? 'Far' : v < 2500 ? 'Distant' : v < 5000 ? 'Near' : 'Close')],
+    ['reverb', 'Reverb', 0, 1.5, 0.05, v => `${Math.round(v * 100)}%`],
+    ['width', 'Stereo width', 0, 1, 0.05, v => `${Math.round(v * 100)}%`],
+    ['breath', 'Breath (synth only)', 0, 0.2, 0.01, v => `${Math.round(v * 500)}%`],
+  ],
+};
+const choirCfg = () => S.layers.choir.cfg;
+const pushChoir = debounce(() => engine.setLayerConfig('choir', { ...choirCfg() }), 120);
+function choirChanged() {
+  save(); pushChoir();
+  const lbl = $('.layer[data-id="choir"] [data-src-label]'); if (lbl) lbl.textContent = CHOIR_SOURCES[choirCfg().source]?.label || '';
+  renderChoirNotes();
+}
+function chStatus(msg, kind = '') { const el = $('#chStatus'); el.textContent = msg; el.className = `small ch-status ${kind}`; }
+
+function sliderRow([key, label, min, max, step, fmt]) {
+  const v = choirCfg()[key];
+  return `<label class="slider"><span class="lab">${label}</span><input type="range" data-ch="${key}" min="${min}" max="${max}" step="${step}" value="${v}"><output>${esc(fmt(v))}</output></label>`;
+}
+function renderChoirEditor() {
+  const c = choirCfg();
+  const midiOpts = sel => Array.from({ length: 37 }, (_, i) => 43 + i).map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${midiName(m)}</option>`).join('');
+  $('#chBody').innerHTML = `
+    <section><h4>Voice</h4>
+      <div class="sources">${Object.entries(CHOIR_SOURCES).map(([id, s]) => `
+        <label class="source${c.source === id ? ' on' : ''}"><input type="radio" name="chsrc" value="${id}"${c.source === id ? ' checked' : ''}>
+          <span><b>${esc(s.label)}</b><br><span class="muted small">${esc(s.hint || '')}</span></span></label>`).join('')}</div>
+      <div class="custom-box"${c.source === 'custom' ? '' : ' hidden'}>
+        <label class="btn sm file-btn"><input type="file" id="chFile" accept="audio/*" hidden>Upload a clip…</label>
+        <div class="row"><input id="chUrl" class="text" placeholder="…or paste a link to an audio file" value="${esc(c.url || '')}"><button class="btn sm" id="chUrlLoad">Load</button></div>
+        <div class="row"><span class="lab">Its note</span><select id="chRoot">${midiOpts(c.customRoot || 57)}</select><span class="muted small">detected automatically, change if it sings off-key</span></div>
+        <p class="muted small">Best: 2–10 seconds of one steady sung “aah” or “ooh”, no music behind it. Uploaded files aren't stored, so you'd import them again next visit. Links are remembered.</p>
+      </div>
+      <p id="chStatus" class="small ch-status"></p>
+      <details class="find"><summary>Where to find more choir voices</summary><ul>
+        <li><a href="https://freesound.org/search/?q=choir+aah&f=license:%22Creative+Commons+0%22" target="_blank" rel="noopener">Freesound, “choir aah”, CC0 only</a>. Free, needs a free login. Download, then use <i>Upload a clip</i>.</li>
+        <li><a href="https://freesound.org/search/?q=female+voice+aah+sustained&f=license:%22Creative+Commons+0%22" target="_blank" rel="noopener">Freesound, single sustained voices</a>. Solo singers work well with 3–4 singers per note.</li>
+        <li><a href="https://pixabay.com/sound-effects/search/choir/" target="_blank" rel="noopener">Pixabay sound effects, “choir”</a>. Free to use. Download, then upload.</li>
+        <li>Your own voice: record a soft “aaah” for 5–10 seconds on your phone and upload it.</li>
+      </ul></details>
+    </section>
+    <section><h4>Notes</h4>
+      <div class="row wrap">
+        <label class="inline"><span class="lab">Key</span><select id="chKey">${KEYS.map((k2, i) => `<option value="${i}"${i === c.key ? ' selected' : ''}>${k2}</option>`).join('')}</select></label>
+        <label class="inline"><span class="lab">Scale</span><select id="chScale">${Object.entries(SCALES).map(([id, sc]) => `<option value="${id}"${id === c.scale ? ' selected' : ''}>${esc(sc.label)}</option>`).join('')}</select></label>
+        <label class="inline"><span class="lab">Tuning</span><select id="chTuning"><option value="just"${c.tuning !== 'equal' ? ' selected' : ''}>Pure (matches the drone)</option><option value="equal"${c.tuning === 'equal' ? ' selected' : ''}>Piano (equal)</option></select></label>
+      </div>
+      <div class="lab">Notes it may sing (tap to switch off)</div>
+      <div class="chips" id="chSteps"></div>
+      <div class="row wrap">
+        <label class="inline"><span class="lab">Lowest</span><select id="chLow">${midiOpts(c.low)}</select></label>
+        <label class="inline"><span class="lab">Highest</span><select id="chHigh">${midiOpts(c.high)}</select></label>
+        <span class="muted small" id="chRange"></span>
+      </div>
+      <p class="muted small" id="chKeyNote"></p>
+    </section>
+    <section><h4>Melody</h4>
+      <label class="slider"><span class="lab">Movement</span><input type="range" id="chMove" min="0" max="100" value="${S.layers.choir.param}"><output>${esc(LAYERS.find(l => l.id === 'choir').param.fmt(S.layers.choir.param))}</output></label>
+      ${CH_SLIDERS.melody.map(sliderRow).join('')}
+    </section>
+    <section><h4>Sound</h4>${CH_SLIDERS.sound.map(sliderRow).join('')}</section>`;
+  renderChoirNotes();
+}
+function renderChoirNotes() {
+  const c = choirCfg(), sc = SCALES[c.scale] || SCALES.measured, el = $('#chSteps');
+  if (!el) return;
+  el.innerHTML = sc.steps.map(st => `<button class="chip" data-step="${st}" aria-pressed="${!(c.off || []).includes(st)}">${KEYS[(c.key + st) % 12]}</button>`).join('');
+  const n = choirNotes(c);
+  $('#chRange').textContent = n.length ? `${n.length} notes: ${n.map(x => midiName(Math.round(69 + 12 * Math.log2(x.f / 440)))).join(' ')}` : 'No notes in this range.';
+  $('#chKeyNote').textContent = c.key !== 9 && S.layers.drone.on ? 'Note: the Deep drone is in A, so other keys will clash with it.' : '';
+}
+function openChoirEditor() {
+  renderChoirEditor();
+  $('#choirDlg').showModal();
+  if (engine.ready && CHOIR_SOURCES[choirCfg().source]?.set) preloadChoir(engine.ctx, choirCfg(), (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
+  if (choirCfg().source === 'custom') chStatus(engine.choirVoice ? `Using “${choirCfg().customName || 'your clip'}”` : choirCfg().url ? 'Press Load to fetch your link again.' : 'Upload a clip or paste a link.');
+}
+$('#chBody').addEventListener('input', e => {
+  const t = e.target, c = choirCfg();
+  if (t.id === 'chMove') {
+    S.layers.choir.param = +t.value; engine.setLayerParam('choir', +t.value);
+    t.nextElementSibling.textContent = LAYERS.find(l => l.id === 'choir').param.fmt(+t.value); updateTile('choir'); save(); return;
+  }
+  const key = t.dataset.ch; if (!key) return;
+  c[key] = +t.value;
+  if (key === 'phraseMin' && c.phraseMax < c.phraseMin) c.phraseMax = c.phraseMin;
+  if (key === 'phraseMax' && c.phraseMin > c.phraseMax) c.phraseMin = c.phraseMax;
+  if (key === 'gapMin' && c.gapMax < c.gapMin) c.gapMax = c.gapMin;
+  if (key === 'gapMax' && c.gapMin > c.gapMax) c.gapMin = c.gapMax;
+  const spec = [...CH_SLIDERS.melody, ...CH_SLIDERS.sound].find(x => x[0] === key);
+  t.nextElementSibling.textContent = spec[5](c[key]);
+  for (const k2 of ['phraseMin', 'phraseMax', 'gapMin', 'gapMax']) {
+    const el = $(`[data-ch="${k2}"]`); if (el && +el.value !== c[k2]) { el.value = c[k2]; el.nextElementSibling.textContent = `${c[k2]} s`; }
+  }
+  choirChanged();
+});
+$('#chBody').addEventListener('change', async e => {
+  const t = e.target, c = choirCfg();
+  if (t.name === 'chsrc') {
+    c.source = t.value; choirChanged(); renderChoirEditor();
+    if (CHOIR_SOURCES[c.source]?.set) { await ensureAudio(); preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`)); }
+    else if (c.source === 'custom') chStatus(engine.choirVoice ? `Using “${c.customName || 'your clip'}”` : 'Upload a clip or paste a link.');
+    else chStatus('Synthesized voices, nothing to download.');
+    return;
+  }
+  if (t.id === 'chKey') c.key = +t.value;
+  else if (t.id === 'chScale') { c.scale = t.value; c.off = []; }
+  else if (t.id === 'chTuning') c.tuning = t.value;
+  else if (t.id === 'chLow') { c.low = +t.value; if (c.high < c.low) { c.high = c.low; $('#chHigh').value = c.high; } }
+  else if (t.id === 'chHigh') { c.high = +t.value; if (c.low > c.high) { c.low = c.high; $('#chLow').value = c.low; } }
+  else if (t.id === 'chRoot') { c.customRoot = +t.value; if (engine.choirVoice) engine.choirVoice.root = midiHz(+t.value); }
+  else if (t.id === 'chFile') {
+    const f = t.files[0]; if (!f) return;
+    try { await useChoirClip(await f.arrayBuffer(), f.name.replace(/\.[^.]+$/, '')); c.url = ''; $('#chUrl').value = ''; }
+    catch { chStatus("Couldn't read that file as audio.", 'err'); }
+    t.value = ''; return;
+  } else return;
+  choirChanged();
+  if (CHOIR_SOURCES[c.source]?.set && engine.ready) preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
+});
+$('#chBody').addEventListener('click', async e => {
+  const st = e.target.closest('[data-step]');
+  if (st) {
+    const c = choirCfg(), v = +st.dataset.step; c.off = c.off || [];
+    c.off = c.off.includes(v) ? c.off.filter(x => x !== v) : [...c.off, v];
+    if (!choirNotes(c).length) { c.off = c.off.filter(x => x !== v); toast('Keep at least one note.'); }
+    choirChanged(); return;
+  }
+  if (e.target.closest('#chUrlLoad')) {
+    const url = $('#chUrl').value.trim(); if (!url) return;
+    chStatus('Loading…');
+    try {
+      const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await useChoirClip(await r.arrayBuffer(), decodeURIComponent(new URL(url).pathname.split('/').pop() || 'link'));
+      choirCfg().url = url; choirChanged();
+    } catch { chStatus("Couldn't load that link. Many sites block direct loading; download the file and use Upload instead.", 'err'); }
+  }
+});
+async function useChoirClip(arrayBuf, name) {
+  await ensureAudio();
+  const buffer = await engine.ctx.decodeAudioData(arrayBuf);
+  const f0 = detectPitch(buffer);
+  const c = choirCfg();
+  const rootMidi = f0 ? Math.round(69 + 12 * Math.log2(f0 / 440)) : 57;
+  engine.choirVoice = { buffer, root: f0 || midiHz(57) };
+  c.source = 'custom'; c.customName = name; c.customRoot = rootMidi;
+  choirChanged(); renderChoirEditor();
+  chStatus(f0 ? `Using “${name}”. Detected note ${midiName(rootMidi)} (${f0.toFixed(0)} Hz).` : `Using “${name}”. Couldn't detect its note; set it below.`, f0 ? '' : 'warn');
+}
+async function restoreChoirLink() { // remembered link: fetch again on start
+  const c = choirCfg();
+  if (c.source !== 'custom' || !c.url || engine.choirVoice) return;
+  try { const r = await fetch(c.url); if (r.ok) { const b = await engine.ctx.decodeAudioData(await r.arrayBuffer()); engine.choirVoice = { buffer: b, root: c.customRoot ? midiHz(c.customRoot) : detectPitch(b) || midiHz(57) }; } } catch {}
+}
+$('#chPreview').addEventListener('click', async () => {
+  if (!S.layers.choir.on) await toggleLayer('choir');
+  else if (!ambPlaying) await startAmbience();
+  const c = choirCfg();
+  if (CHOIR_SOURCES[c.source]?.set) await preloadChoir(engine.ctx, c, (d, n) => chStatus(d < n ? `Loading voices… ${d}/${n}` : `Voices ready (${n} notes)`));
+  engine.previewLayer('choir');
+});
+$('#chReset').addEventListener('click', () => {
+  if (!confirm('Reset the choir to the settings that match the reference recording?')) return;
+  S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.layers.choir.param = 40; engine.setLayerParam('choir', 40); updateTile('choir');
+  choirChanged(); renderChoirEditor();
+});
+
 // ---------------- Favorites & bundles ----------------
 const ICON_HEART = '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9.2-8.6C1.4 8.6 3 5 6.5 5c2 0 3.3 1.1 4 2.3h3c.7-1.2 2-2.3 4-2.3C21 5 22.6 8.6 21.2 11.4 19 15.6 12 20 12 20z"/></svg>';
 const isFav = key => !!key && S.favItems.some(f => f.key === key);
@@ -1037,7 +1232,7 @@ $('#saveBundle').addEventListener('click', openBundleDialog);
 $('#bundleDlg').addEventListener('close', () => {
   if ($('#bundleDlg').returnValue !== 'ok') return;
   const layers = {};
-  for (const [id, st] of Object.entries(S.layers)) if (st.on && id !== 'custom') layers[id] = [st.vol, st.param, { ...st.x }];
+  for (const [id, st] of Object.entries(S.layers)) if (st.on && id !== 'custom') layers[id] = st.cfg ? [st.vol, st.param, { ...st.x }, { ...st.cfg }] : [st.vol, st.param, { ...st.x }];
   const bn = {
     name: ($('#bundleName').value.trim() || `My bundle ${S.bundles.length + 1}`).slice(0, 40),
     layers,
