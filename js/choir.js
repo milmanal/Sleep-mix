@@ -11,9 +11,20 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 // ---------- Voices ----------
 const SF = 'https://gleitz.github.io/midi-js-soundfonts';
 export const CHOIR_SOURCES = {
+  // Soft single-voice "aah", generated with ElevenLabs sound effects for this app; the steadiest part of
+  // each clip, pitch-measured. Closest of everything tried to the reference voice (6-11 dB tone difference).
+  'eleven-voice': {
+    label: 'Soft voice (ElevenLabs)', hint: 'Gentle, breathy, like the reference', credit: 'Generated with ElevenLabs', gain: 0.25,
+    clips: [
+      { file: 'samples/voice/aah-G3.mp3', hz: 190.6 },
+      { file: 'samples/voice/aah-C4.mp3', hz: 261.9 },
+      { file: 'samples/voice/aah-D4.mp3', hz: 291.2 },
+      { file: 'samples/voice/aah-Ds4.mp3', hz: 307.5 },
+    ],
+  },
   // Generated with ElevenLabs sound effects for this app, then cut to their steadiest part and measured.
   'eleven': {
-    label: 'Generated choir (ElevenLabs)', hint: 'Made for this app', credit: 'Generated with ElevenLabs', gain: 0.25,
+    label: 'Generated choir (ElevenLabs)', hint: 'Fuller, choir-like', credit: 'Generated with ElevenLabs', gain: 0.25,
     clips: [
       { file: 'samples/choir/el-Ds3.mp3', hz: 155.5 },
       { file: 'samples/choir/el-G3.mp3', hz: 194.5 },
@@ -27,7 +38,7 @@ export const CHOIR_SOURCES = {
   'fluid-aahs': { label: 'Choir “aah” (FluidR3)', set: 'FluidR3_GM', inst: 'choir_aahs', credit: 'FluidR3 soundfont, CC BY 3.0', hint: 'Bright' },
   'fatboy-aahs': { label: 'Choir “aah” (FatBoy)', set: 'FatBoy', inst: 'choir_aahs', credit: 'FatBoy soundfont, CC BY-SA 3.0', hint: 'Full, brighter' },
   'synth': { label: 'Synthesized (no download)', hint: 'Works offline; sounds synthetic' },
-  'custom': { label: 'Your recording / link', hint: 'Upload a clip of a sung “aah” or paste a link' },
+  'custom': { label: 'Your recording / link', hint: 'Upload a clip of a soft sung “aah” or paste a link' },
 };
 // steady part of each 3.16 s soundfont note (seconds, at original pitch)
 const SF_STEADY = [0.35, 2.6];
@@ -132,16 +143,16 @@ export function choirNotes(cfg) {
 }
 
 export const DEFAULT_CHOIR = {
-  source: 'eleven', url: '', customName: '',
+  source: 'eleven-voice', url: '', customName: '',
   key: 9, scale: 'measured', tuning: 'just', off: [], low: 57, high: 66,
   phraseMin: 2.5, phraseMax: 7, gapMin: 0.2, gapMax: 4.5, harmony: 0.5, harmonyMax: 2,
-  ensemble: 2, detune: 10, vibDepth: 8, vibRate: 5, attack: 1.6, release: 2.6,
+  ensemble: 1, detune: 10, vibDepth: 8, vibRate: 5, attack: 1.6, release: 2.6,
   bright: 1800, breath: 0.05, reverb: 1, width: 0.35,
 };
 
 // ---------- Layer ----------
 export const CHOIR_LAYER = {
-  id: 'choir', name: 'Distant choir', level: 17, vol: 45, group: 'meditation', reverb: 1, editor: true,
+  id: 'choir', name: 'Soft voice (aah)', level: 17, vol: 45, group: 'meditation', reverb: 1, editor: true,
   param: { label: 'Movement', def: 40, fmt: v => (v < 25 ? 'Still' : v < 55 ? 'Gentle' : v < 80 ? 'Flowing' : 'Wide') },
   create(k, out, p, x, cfgIn = {}, ctl = {}) {
     const ctx = k.ctx;

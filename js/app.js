@@ -38,8 +38,9 @@ if (S.userPresets?.length) { // older "saved mixes" become bundles
   S.bundles.push(...S.userPresets.map(p => ({ name: p.name, layers: p.layers, mix: { balance: p.balance, ambVol: p.ambVol } })));
   S.userPresets = [];
 }
-if (S.choirV === 3 && S.layers.choir.cfg.source === 'musyng-aahs') { S.layers.choir.cfg.source = 'eleven'; S.choirV = 4; } // new default voice
-if (S.choirV !== 3 && S.choirV !== 4) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 4; } // choir rebuilt (samples + editor)
+if ((S.choirV === 3 || S.choirV === 4) && ['musyng-aahs', 'eleven'].includes(S.layers.choir.cfg.source)) S.layers.choir.cfg.source = 'eleven-voice'; // new default voice
+if (S.choirV === 3 || S.choirV === 4) S.choirV = 5;
+if (S.choirV !== 5) { S.layers.choir.x = {}; S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.choirV = 5; } // choir rebuilt (samples + editor)
 const save = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }, 300);
 
 const POS_KEY = 'sleepmix.positions';
@@ -135,7 +136,7 @@ function renderLayers() {
       </button>
       <label class="mini"><span>Volume</span><input type="range" min="0" max="100" value="${st.vol}" data-k="vol"><output>${st.vol}</output></label>
       ${l.param ? `<label class="mini"><span>${esc(l.param.label)}</span><input type="range" min="0" max="100" value="${st.param}" data-k="param"><output>${esc(l.param.fmt ? l.param.fmt(st.param) : st.param)}</output></label>` : ''}
-      ${l.editor ? `<button class="btn sm edit-layer" data-edit><span>Edit choir…</span><span class="muted" data-src-label>${esc(CHOIR_SOURCES[st.cfg?.source]?.label || '')}</span></button>` : ''}
+      ${l.editor ? `<button class="btn sm edit-layer" data-edit><span>Edit voice…</span><span class="muted" data-src-label>${esc(CHOIR_SOURCES[st.cfg?.source]?.label || '')}</span></button>` : ''}
       ${(l.extra || []).map(e => `<label class="mini"><span>${esc(e.label)}</span><input type="range" min="0" max="100" value="${st.x[e.id]}" data-k="x.${e.id}"><output>${esc(e.fmt ? e.fmt(st.x[e.id]) : st.x[e.id])}</output></label>`).join('')}
     </div>`;
   }).join('')).join('');
@@ -994,10 +995,10 @@ function renderChoirEditor() {
         <p class="muted small">Best: 2–10 seconds of one steady sung “aah” or “ooh”, no music behind it. Uploaded files aren't stored, so you'd import them again next visit. Links are remembered.</p>
       </div>
       <p id="chStatus" class="small ch-status"></p>
-      <details class="find"><summary>Where to find more choir voices</summary><ul>
-        <li><a href="https://freesound.org/search/?q=choir+aah&f=license:%22Creative+Commons+0%22" target="_blank" rel="noopener">Freesound, “choir aah”, CC0 only</a>. Free, needs a free login. Download, then use <i>Upload a clip</i>.</li>
-        <li><a href="https://freesound.org/search/?q=female+voice+aah+sustained&f=license:%22Creative+Commons+0%22" target="_blank" rel="noopener">Freesound, single sustained voices</a>. Solo singers work well with 3–4 singers per note.</li>
-        <li><a href="https://pixabay.com/sound-effects/search/choir/" target="_blank" rel="noopener">Pixabay sound effects, “choir”</a>. Free to use. Download, then upload.</li>
+      <details class="find"><summary>Where to find more voices</summary><ul>
+        <li><a href="https://freesound.org/search/?q=female+vocal+aah&f=license:%22Creative+Commons+0%22" target="_blank" rel="noopener">Freesound, “female vocal aah”, CC0 only</a>. Free, needs a free login. Download, then use <i>Upload a clip</i>.</li>
+        <li><a href="https://freesound.org/search/?q=female+voice+aah+sustained&f=license:%22Creative+Commons+0%22" target="_blank" rel="noopener">Freesound, soft sustained vocals</a>. Try 1–2 singers per note for a solo voice.</li>
+        <li><a href="https://pixabay.com/sound-effects/search/vocal%20aah/" target="_blank" rel="noopener">Pixabay sound effects, “vocal aah”</a>. Free to use. Download, then upload.</li>
         <li>Your own voice: record a soft “aaah” for 5–10 seconds on your phone and upload it.</li>
       </ul></details>
     </section>
@@ -1122,7 +1123,7 @@ $('#chPreview').addEventListener('click', async () => {
   engine.previewLayer('choir');
 });
 $('#chReset').addEventListener('click', () => {
-  if (!confirm('Reset the choir to the settings that match the reference recording?')) return;
+  if (!confirm('Reset the voice to the settings that match the reference recording?')) return;
   S.layers.choir.cfg = { ...DEFAULT_CHOIR }; S.layers.choir.param = 40; engine.setLayerParam('choir', 40); updateTile('choir');
   choirChanged(); renderChoirEditor();
 });
